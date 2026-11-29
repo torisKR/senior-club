@@ -76,11 +76,9 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const pendingFocus = useRef<FocusRequest | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [pairResult, setPairResult] = useState<string | null>(null);
-  const [hintDetails, setHintDetails] = useState<string | null>(null);
   const cancelFocus = () => {
     pendingFocus.current = null;
     setFocusRequest(null);
-    setHintDetails(null);
   };
   const registerTarget = (key: string, node: FocusNode | null) => {
     if (node) targetNodes.current.set(key, node);
@@ -211,10 +209,9 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       setHintPair(found);
       const motif = SACHEONSEONG_MOTIFS.find((m) => m.id === board[found[0].row][found[0].col].motifId);
       boardScroll.current?.scrollTo({ x: Math.max(0, TILE_PATH_GUTTER + found[0].col * (TILE_WIDTH + TILE_GAP) - TILE_WIDTH), animated: reduceMotion === false });
-      const message = `돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요. 패판을 좌우로 밀 수 있어요.`;
+      const message = `돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요.`;
       setStatusMessage(message);
-      setPairResult('이어질 짝을 표시했어요.');
-      setHintDetails(message);
+      setPairResult(message);
     } else {
       setHintPair(null);
       setStatusMessage(NO_PAIRS);
@@ -381,10 +378,12 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
 
       {/* 2. 솔잎색 다포(茶布) 매트 보드 & 고대비 원목·상아 타일 그리드 */}
       <AppText variant="caption" style={styles.boardGuide}>패는 가로로 밀어 전체를 볼 수 있습니다. 표시된 선은 빈 칸이나 바깥쪽으로 이어집니다.</AppText>
-      <View ref={(node) => registerTarget('result', node)} collapsable={false} accessible accessibilityLabel={nearBoard}
-        testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest ? 'none' : 'polite'}
+      <View ref={(node) => registerTarget('result', node)} collapsable={false}
+        accessible={Boolean(focusRequest)} accessibilityLabel={focusRequest ? nearBoard : undefined}
         style={[styles.pairStatus, { minHeight: 20 + 3 * Math.ceil((largeTextEnabled ? LineHeights.large.caption : LineHeights.standard.caption) * fontScale) }]}>
-        <AppText variant="caption" style={styles.pairStatusText}>{nearBoard}</AppText>
+        <AppText variant="caption" style={styles.pairStatusText} selectable={false}
+          testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest ? 'none' : 'polite'}
+          importantForAccessibility={focusRequest ? 'no' : 'yes'}>{nearBoard}</AppText>
       </View>
       <ScrollView ref={boardScroll} horizontal scrollEventThrottle={16}
         onScroll={(event) => { horizontalX.current = event.nativeEvent.contentOffset.x; }} showsHorizontalScrollIndicator accessibilityLabel="사천성 패판, 좌우로 스크롤 가능">
@@ -469,7 +468,6 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
 
       {/* 3. 진행 안내 및 56dp 보조 도구 바 (돋보기 힌트 / 패 섞기) */}
       <Card style={styles.controlCard}>
-        {hintDetails ? <AppText variant="caption" style={styles.pairStatusText}>{hintDetails}</AppText> : null}
         {remainingCount === 0 ? (
           <View ref={(node) => registerTarget('complete', node)} collapsable={false} accessible
             accessibilityLabel={`${statusMessage} 별 ${sacheonseongStars(maxCombo)}개.`}>

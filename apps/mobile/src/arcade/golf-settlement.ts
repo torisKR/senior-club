@@ -2,11 +2,25 @@ import type { RpgKeyValueStorage, RpgSaveEntry } from '@/rpg/rpg-storage';
 
 import { PARK_GOLF_HOLES } from './arcade-logic';
 import { FREE_GOLF_ROUND_KEY, GOLF_COMPLETION_KEY, golfBest, golfCompletion, golfRecordKey, golfRecordResult, type GolfCompletion } from './free-golf-record';
-import { isGolfRound, loadRoundState, type GolfRound } from './round-save';
+import { isGolfRound, loadRoundState, type GolfRound, type RoundLoad } from './round-save';
 
 export type PendingGolf = Extract<GolfCompletion, { kind: 'pending' }>;
 
 export const GOLF_HOLED_NOTE = '공이 홀컵 한가운데로 들어갔어요!';
+
+export function matchesGolfCompletion(completion: GolfCompletion, saved: RoundLoad<GolfRound>): boolean {
+  if (!saved.value) return false;
+  if (completion.roundRaw === saved.raw) return true;
+  if (completion.kind !== 'pending') return false;
+
+  // Older builds let players change aim and power while the holed shot was rolling.
+  // Recover the same shot only if those are the sole differences.
+  const pendingRound: unknown = JSON.parse(completion.roundRaw);
+  if (!isGolfRound(pendingRound)) return false;
+  return completion.roundRaw === JSON.stringify({
+    ...saved.value, aimAngle: pendingRound.aimAngle, powerStep: pendingRound.powerStep,
+  });
+}
 
 export function golfBanner(strokes: number, par: number): string {
   const delta = strokes - par;
@@ -38,7 +52,7 @@ export function settleGolf({
 }): { recordLine: string; round: GolfRound; raw: string } | null {
   const current = golfCompletion(storage);
   const saved = loadRoundState(storage, FREE_GOLF_ROUND_KEY, isGolfRound);
-  if (!saved.value || current.value?.id !== completion.id || current.value.roundRaw !== saved.raw) return null;
+  if (!saved.value || current.value?.id !== completion.id || !matchesGolfCompletion(current.value, saved)) return null;
   if (current.value.kind === 'finished') return { recordLine: current.value.recordLine, round: saved.value, raw: saved.raw };
   if (current.raw !== JSON.stringify(completion)) return null;
   const hole = PARK_GOLF_HOLES[saved.value.holeIndex];

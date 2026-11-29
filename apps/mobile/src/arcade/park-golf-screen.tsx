@@ -34,7 +34,7 @@ import { getStoryTrial, StoryTrialNotice } from './story-trial';
 import { BGM_CLUB_LOUNGE } from '@/audio/bgm';
 
 import { FREE_GOLF_ROUND_KEY as ROUND_KEY, golfBest, golfCompletion } from './free-golf-record';
-import { beginGolfSettlement, GOLF_HOLED_NOTE, golfBanner, settleGolf, type PendingGolf } from './golf-settlement';
+import { beginGolfSettlement, GOLF_HOLED_NOTE, golfBanner, matchesGolfCompletion, settleGolf, type PendingGolf } from './golf-settlement';
 
 const CLUB_BALL_SET = require('../../assets/game/rpg/pixel/arcade/equip_club_ball_set.png');
 const AIM_SLOPE_FLOURISH = require('../../assets/game/rpg/ui/ui_parkgolf_aim_slope_01.png');
@@ -70,7 +70,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   const [initialCompletion] = useState(() => {
     if (story) return null;
     const completion = golfCompletion(storage).value;
-    return completion?.roundRaw === loadedRound.raw ? completion : null;
+    return completion && matchesGolfCompletion(completion, loadedRound) ? completion : null;
   });
   const [settling, setSettling] = useState<PendingGolf | null>(initialCompletion?.kind === 'pending' ? initialCompletion : null);
   const settlementRef = useRef(settling);
@@ -194,6 +194,8 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
     placeBall(result.round.ballPos);
     setBallPos(result.round.ballPos);
     setStrokes(result.round.strokes);
+    setAimAngle(result.round.aimAngle);
+    setPowerStep(result.round.powerStep);
     setLastShotNote(result.round.lastShotNote);
     setHoledBanner(result.round.holedBanner);
     setRecordLine(result.recordLine);
@@ -227,8 +229,9 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
    * 끌기·버튼 두 방식 모두 같은 물리로 공을 굴립니다. 물리가 결정적이라 치는 순간 타수와
    * 멈출 자리를 저장하고(굴리는 중 앱이 꺼져도 타가 남음), 안내·보상은 공이 멈춘 뒤에 줍니다.
    */
+  const shotLocked = () => shotPending.current || rolling || blocked || settlementRef.current !== null;
   const takeShot = (shot: ParkGolfShot) => {
-    if (shotPending.current || rolling || resultBanner || blocked || settlementRef.current) return;
+    if (shotLocked() || resultBanner) return;
     shotPending.current = true;
     const result = rollParkGolfShot(hole, ballPos, shot);
     // 홀인 직후 앱이 꺼져 공만 홀컵에 저장된 판은 타수를 더하지 않고 마무리합니다.
@@ -272,7 +275,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
 
   const handleDragShot = (shot: ParkGolfShot | null) => {
     if (shot) takeShot(shot);
-    else if (!blocked) setLastShotNote('치기를 취소했어요. 치려면 공 주변을 누른 채 더 길게 당겼다 놓으세요.');
+    else if (!shotLocked()) setLastShotNote('치기를 취소했어요. 치려면 공 주변을 누른 채 더 길게 당겼다 놓으세요.');
   };
 
   React.useEffect(() => {
@@ -423,8 +426,16 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
             onModeChange={(next) => { triggerHaptic('light'); setChosenMode(next); }}
             aimAngle={aimAngle}
             powerStep={powerStep}
-            onAim={(deg) => { triggerHaptic('light'); setAimAngle(deg); }}
-            onPower={(step) => { triggerHaptic('light'); setPowerStep(step); }}
+            onAim={(deg) => {
+              if (shotLocked()) return;
+              triggerHaptic('light');
+              setAimAngle(deg);
+            }}
+            onPower={(step) => {
+              if (shotLocked()) return;
+              triggerHaptic('light');
+              setPowerStep(step);
+            }}
             stack={stackControls}
             busy={rolling || blocked}
             shootLabel={pendingHole !== null ? '위쪽에서 홀 변경을 확인해 주세요' : pendingRestart ? '아래에서 다시 시작할지 선택해 주세요' : rolling ? '공이 굴러가고 있어요' : '퍼팅 샷 날리기 (타격!)'}

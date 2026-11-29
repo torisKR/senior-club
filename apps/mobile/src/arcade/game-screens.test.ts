@@ -89,12 +89,12 @@ vi.mock('react-native', () => ({
     return createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(style) }, children);
   },
   ScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
-  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, style, ref }: {
+  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, disabled, style, ref }: {
     ref?: React.Ref<HTMLButtonElement>; children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
-    accessibilityState?: { selected?: boolean }; style?: unknown;
+    accessibilityState?: { selected?: boolean }; disabled?: boolean; style?: unknown;
   }) => createElement('button', {
     'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
-    'aria-pressed': accessibilityState?.selected, onClick: onPress, ref,
+    'aria-pressed': accessibilityState?.selected, disabled, onClick: onPress, ref,
   }, children),
 }));
 vi.mock('expo-image', () => ({ Image: () => null }));
@@ -103,8 +103,11 @@ vi.mock('@/components/ui', () => ({
   Screen: ({ children, scrollViewProps }: { children?: ReactNode; scrollViewProps?: { scrollEnabled?: boolean } }) =>
     createElement('main', { 'data-scroll-enabled': String(scrollViewProps?.scrollEnabled ?? true) }, children),
   Card: ({ children }: { children?: ReactNode }) => createElement('section', null, children),
-  AppText: ({ children, style, variant }: { children?: ReactNode; style?: unknown; variant?: string }) =>
-    createElement('span', { 'data-style': JSON.stringify(style), 'data-variant': variant }, children),
+  AppText: ({ children, style, variant, testID, accessibilityLiveRegion }: {
+    children?: ReactNode; style?: unknown; variant?: string; testID?: string; accessibilityLiveRegion?: string;
+  }) => createElement('span', {
+    'data-style': JSON.stringify(style), 'data-variant': variant, 'data-testid': testID, 'aria-live': accessibilityLiveRegion,
+  }, children),
   SeniorButton: ({ label, leftAccessory, onPress, testID }: {
     label: string; leftAccessory?: ReactNode; onPress: () => void; testID?: string;
   }) => createElement('button', { 'data-testid': testID, 'data-has-icon': Boolean(leftAccessory), onClick: onPress }, label),
@@ -306,6 +309,76 @@ describe('arcade screens', () => {
     expect(mocks.animation.values[0].value).toBeCloseTo(result.x * 3);
     expect(mocks.animation.values[1].value).toBeCloseTo(result.y * 2);
     expect(saved('senior_club_golf_round_v1').strokes).toBe(1);
+  });
+
+  it('freezes shot controls and preserves the settlement snapshot while the ball rolls into the cup', async () => {
+    const key = 'senior_club_golf_round_v1';
+    const journalKey = 'senior_club_golf_completion_v1';
+    const hole = PARK_GOLF_HOLES[0];
+    mocks.values.set(key, JSON.stringify({
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
+    }));
+    mocks.animation.reduceMotion = false;
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-shoot');
+    expect(container.textContent).toContain('공이 굴러가고 있어요');
+    const pending = saved(journalKey);
+    expect(pending.kind).toBe('pending');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="오른쪽 15도"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="parkgolf-power-3"]')?.disabled).toBe(true);
+    await press('parkgolf-power-3');
+    expect(mocks.values.get(key)).toBe(pending.roundRaw);
+
+    mocks.animation.reduceMotion = true;
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.textContent).toContain('첫 기록 2타');
+    expect(saved(journalKey)).toMatchObject({ kind: 'finished', id: pending.id });
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
+  });
+
+  it.each(['aim', 'newer shot'] as const)('reopens an interrupted settlement with changed %s safely', async (change) => {
+    const key = 'senior_club_golf_round_v1';
+    const journalKey = 'senior_club_golf_completion_v1';
+    const hole = PARK_GOLF_HOLES[0];
+    const tee = {
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
+    };
+    const holed = {
+      ...tee, ballPos: { x: hole.cup.x, y: hole.cup.y }, strokes: 2, lastShotNote: '공이 홀컵 한가운데로 들어갔어요!',
+    };
+    const pending = { id: 'interrupted', kind: 'pending', hole: 1, strokes: 2, playedDate: '2026-11-29', roundRaw: JSON.stringify(holed) };
+    const savedRound = { ...holed, aimAngle: 15, powerStep: 3, strokes: change === 'aim' ? 2 : 3 };
+    mocks.values.set(key, JSON.stringify(savedRound));
+    mocks.values.set(journalKey, JSON.stringify(pending));
+
+    await render(screens.ParkGolfArcadeScreen);
+    if (change === 'newer shot') {
+      expect(mocks.arcade.settleFreeParkGolf).not.toHaveBeenCalled();
+      expect(saved(journalKey)).toEqual(pending);
+      expect(saved(key)).toEqual(savedRound);
+      return;
+    }
+    expect(container.textContent).toContain('첫 기록 2타');
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledExactlyOnceWith('interrupted', 2 - hole.par, '2026-11-29');
+    expect(saved(key)).toMatchObject({ aimAngle: 15, powerStep: 3 });
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(screens.ParkGolfArcadeScreen);
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    await press('btn-parkgolf-replay-hole');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    mocks.values.set(key, JSON.stringify(tee));
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-shoot');
+    expect(container.textContent).toContain('내 최고 기록과 같아요 · 2타');
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledTimes(2);
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledTimes(2);
+    expect(saved(journalKey)).toMatchObject({ kind: 'finished', strokes: 2 });
+    expect(saved(journalKey).id).not.toBe('interrupted');
   });
 
   it('shoots the golf ball by pulling back on the course and releasing', async () => {
@@ -552,6 +625,11 @@ describe('arcade screens', () => {
     await press('sacheonseong-tile-0-2');
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('true');
     await press('btn-sacheonseong-hint');
+    const pairResult = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    expect(pairResult?.getAttribute('aria-live')).toBe('polite');
+    expect(pairResult?.textContent).toContain('1행 1열과 1행 2열');
+    expect(container.textContent?.match(/1행 1열과 1행 2열/g)).toHaveLength(1);
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('false');
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-0"]')?.getAttribute('aria-label')).toContain('힌트');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();

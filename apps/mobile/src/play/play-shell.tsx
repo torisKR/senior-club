@@ -263,8 +263,8 @@ export function PlayShell(props: PlayShellProps) {
       </View>
 
       {props.timingText && playing ? (
-        <View>
-          <AppText variant="caption" color="transparent" selectable={false}
+        <View style={styles.timingRow}>
+          <AppText variant="caption" color={PixelPalette.hanjiShade} selectable={false}
             accessibilityLiveRegion="assertive" importantForAccessibility={props.timingActive ? 'yes' : 'no'}
             style={styles.timingSpeech}>
             {props.timingActive ? '지금' : ''}
@@ -377,7 +377,9 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', gap: 10 },
   easyButton: { flex: 1, minHeight: 72 },
   actionButton: { flex: 1.3, minHeight: 72 },
-  // Keep the live region's text stable while the separate visual cue changes.
+  // Android announces changes to native Text. Match the backing color so
+  // the early utterance never draws a second visible cue.
+  timingRow: { backgroundColor: PixelPalette.hanjiShade },
   timingSpeech: { position: 'absolute', top: 0, left: 0 },
   resultScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: `${PixelPalette.outline}99` },
   resultScroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },

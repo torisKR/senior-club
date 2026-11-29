@@ -67,7 +67,8 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
               key={deg}
               accessibilityRole="button"
               accessibilityLabel={angleText(deg, '도')}
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: busy }}
+              disabled={busy}
               onPress={() => onAim(deg)}
               style={[styles.angleBtn, stack && styles.wideAngleBtn, selected && styles.angleBtnSelected]}>
               <AppText variant="caption" style={{ color: selected ? '#FCF9F2' : '#182620', fontFamily: FontWeights.emphasis }}>
@@ -87,7 +88,8 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
               key={item.step}
               testID={`parkgolf-power-${item.step}`}
               accessibilityRole="button"
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: busy }}
+              disabled={busy}
               onPress={() => onPower(item.step)}
               style={[styles.powerBtn, stack && styles.stackedControl, selected && styles.powerBtnSelected]}>
               <AppText variant="bodyStrong" style={{ color: selected ? '#FFFFFF' : '#182620', textAlign: 'center' }}>{item.label}</AppText>
