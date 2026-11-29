@@ -124,6 +124,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const selectedMotif = SACHEONSEONG_MOTIFS.find((item) => item.id === selectedMotifId);
   const pairPrompt = selectedMotif ? `${selectedMotif.name} 선택 · 같은 패를 한 장 더 고르세요.` : TILE_HELP;
   const nearBoard = remainingCount === 0 ? '남은 패 0장' : pairResult?.message ?? (noPairs ? NO_PAIRS : pairPrompt);
+  const nextStageLabel = story ? '이야기 도전 다시 하기' : '다음 스테이지 대국 시작하기';
+  const completionLabel = `${statusMessage} 별 ${sacheonseongStars(maxCombo)}개.`;
+  const fallbackLabel = focusRequest?.key === 'complete'
+    ? `${nearBoard}. ${completionLabel} ‘${nextStageLabel}’ 버튼을 선택해 주세요.`
+    : nearBoard;
 
   React.useEffect(() => {
     if (!screenActive || !screenReader) {
@@ -378,7 +383,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       {/* 2. 솔잎색 다포(茶布) 매트 보드 & 고대비 원목·상아 타일 그리드 */}
       <AppText variant="caption" style={styles.boardGuide}>패는 가로로 밀어 전체를 볼 수 있습니다. 표시된 선은 빈 칸이나 바깥쪽으로 이어집니다.</AppText>
       <View ref={(node) => registerTarget('result', node)} collapsable={false}
-        accessible={Boolean(focusRequest)} accessibilityLabel={focusRequest ? nearBoard : undefined}
+        accessible={Boolean(focusRequest)} accessibilityLabel={focusRequest ? fallbackLabel : undefined}
         style={[styles.pairStatus, { minHeight: 20 + 3 * Math.ceil((largeTextEnabled ? LineHeights.large.caption : LineHeights.standard.caption) * fontScale) }]}>
         <AppText variant="caption" style={styles.pairStatusText} selectable={false}
           testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest || pairResult?.source === 'hint' ? 'none' : 'polite'}
@@ -469,9 +474,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       <Card style={styles.controlCard}>
         {remainingCount === 0 ? (
           <View ref={(node) => registerTarget('complete', node)} collapsable={false} accessible
-            accessibilityLabel={`${statusMessage} 별 ${sacheonseongStars(maxCombo)}개.`}>
-            <RoundStarsView stars={sacheonseongStars(maxCombo)} title={`제${stageNum}국 완료!`} />
-            <AppText variant="bodyStrong" style={styles.pairStatusText}>{statusMessage}</AppText>
+            accessibilityLabel={completionLabel}>
+            <View importantForAccessibility="no-hide-descendants">
+              <RoundStarsView stars={sacheonseongStars(maxCombo)} title={`제${stageNum}국 완료!`} />
+              <AppText variant="bodyStrong" style={styles.pairStatusText}>{statusMessage}</AppText>
+            </View>
           </View>
         ) : null}
         {remainingCount === 0 ? (
@@ -481,7 +488,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
             </View>
             <SeniorButton
               testID="btn-sacheonseong-next"
-              label={story ? '이야기 도전 다시 하기' : '다음 스테이지 대국 시작하기 ▶'}
+              label={story ? nextStageLabel : `${nextStageLabel} ▶`}
               variant="accent"
               onPress={() => startNewStage(story ? stageNum : stageNum + 1)}
             />
