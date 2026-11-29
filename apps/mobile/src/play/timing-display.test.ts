@@ -53,7 +53,7 @@ it('requests stone timing speech once before the existing visual and input windo
     state = stepStones(state, 8);
   }
   expect(speechStart).toBeGreaterThan(0);
-  expect(windowStart - speechStart).toBeGreaterThanOrEqual(610);
+  expect(windowStart - speechStart).toBeGreaterThanOrEqual(500);
   expect(speechStarts).toBe(1);
 });
 

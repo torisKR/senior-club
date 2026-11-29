@@ -22,7 +22,7 @@ export function stonesTiming(state: StonesState): PlayTiming {
 // Queue the short utterance before the visual cue. TalkBack needs time to
 // start and finish speaking while the original input window keeps moving.
 const JEGI_SPEECH_LEAD_MS = 500;
-const STONES_SPEECH_LEAD_MS = 630;
+const STONES_SPEECH_LEAD_MS = 520;
 
 export function jegiSpeechCue(state: JegiState): boolean {
   if (!state.options.slow || state.phase !== 'playing' || state.cooldownMs > 0) return false;
