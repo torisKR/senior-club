@@ -75,7 +75,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const targetNodes = useRef(new Map<string, FocusNode>());
   const pendingFocus = useRef<FocusRequest | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
-  const [pairResult, setPairResult] = useState<string | null>(null);
+  const [pairResult, setPairResult] = useState<{ message: string; source: 'hint' | 'play' } | null>(null);
   const cancelFocus = () => {
     pendingFocus.current = null;
     setFocusRequest(null);
@@ -123,7 +123,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const selectedMotifId = selectedCell ? board[selectedCell.row][selectedCell.col].motifId : null;
   const selectedMotif = SACHEONSEONG_MOTIFS.find((item) => item.id === selectedMotifId);
   const pairPrompt = selectedMotif ? `${selectedMotif.name} 선택 · 같은 패를 한 장 더 고르세요.` : TILE_HELP;
-  const nearBoard = remainingCount === 0 ? '남은 패 0장' : pairResult ?? (noPairs ? NO_PAIRS : pairPrompt);
+  const nearBoard = remainingCount === 0 ? '남은 패 0장' : pairResult?.message ?? (noPairs ? NO_PAIRS : pairPrompt);
 
   React.useEffect(() => {
     if (!screenActive || !screenReader) {
@@ -196,7 +196,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       ? '남은 패를 다시 섞었어요. 돋보기로 이어질 짝을 확인할 수 있어요.'
       : NO_PAIRS;
     setStatusMessage(message);
-    setPairResult(message);
+    setPairResult({ message, source: 'play' });
   };
 
   const handleShowHint = () => {
@@ -205,18 +205,17 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     const found = findFirstSacheonseongHint(board);
     setSelectedCell(null);
     setActiveMatchPath(null);
+    setHintPair(found);
+    let message = NO_PAIRS;
     if (found) {
-      setHintPair(found);
       const motif = SACHEONSEONG_MOTIFS.find((m) => m.id === board[found[0].row][found[0].col].motifId);
       boardScroll.current?.scrollTo({ x: Math.max(0, TILE_PATH_GUTTER + found[0].col * (TILE_WIDTH + TILE_GAP) - TILE_WIDTH), animated: reduceMotion === false });
-      const message = `돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요.`;
-      setStatusMessage(message);
-      setPairResult(message);
-    } else {
-      setHintPair(null);
-      setStatusMessage(NO_PAIRS);
-      setPairResult(NO_PAIRS);
+      message = `돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요.`;
     }
+    setStatusMessage(message);
+    setPairResult({ message, source: 'hint' });
+    // Identical results still need to be spoken on every explicit request.
+    if (screenReader) AccessibilityInfo.announceForAccessibility(message);
   };
 
   const handleTilePress = (row: number, col: number) => {
@@ -251,7 +250,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
         ? '같은 문양이지만 길이 막혀 있어요. 다른 짝을 찾거나 돋보기 힌트를 눌러 보세요.'
         : '문양이 달라요. 방금 고른 패와 같은 문양을 찾아보세요.';
       setStatusMessage(message);
-      setPairResult(message);
+      setPairResult({ message, source: 'play' });
       return;
     }
 
@@ -294,12 +293,12 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     } else if (!nextPair) {
       const message = `${summary} · ${NO_PAIRS}`;
       setStatusMessage(message);
-      setPairResult(`짝을 맞췄어요 · 남은 패 ${leftAfter}장\n${NO_PAIRS}`);
+      setPairResult({ message: `짝을 맞췄어요 · 남은 패 ${leftAfter}장\n${NO_PAIRS}`, source: 'play' });
       focus = { key: 'shuffle', summary: message };
     } else {
       const next = surviving.find((cell) => cell.row > row || (cell.row === row && cell.col > col)) ?? surviving[0];
       setStatusMessage(summary);
-      setPairResult(summary);
+      setPairResult({ message: summary, source: 'play' });
       focus = { key: tileKey(next.row, next.col), column: next.col, summary };
     }
     if (screenReader) {
@@ -382,7 +381,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
         accessible={Boolean(focusRequest)} accessibilityLabel={focusRequest ? nearBoard : undefined}
         style={[styles.pairStatus, { minHeight: 20 + 3 * Math.ceil((largeTextEnabled ? LineHeights.large.caption : LineHeights.standard.caption) * fontScale) }]}>
         <AppText variant="caption" style={styles.pairStatusText} selectable={false}
-          testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest ? 'none' : 'polite'}
+          testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest || pairResult?.source === 'hint' ? 'none' : 'polite'}
           importantForAccessibility={focusRequest ? 'no' : 'yes'}>{nearBoard}</AppText>
       </View>
       <ScrollView ref={boardScroll} horizontal scrollEventThrottle={16}

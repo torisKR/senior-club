@@ -21,6 +21,14 @@ export function ArcadeSaveNotice() {
   );
 }
 
+export function ArcadeInputSaveNotice() {
+  return (
+    <AppText variant="bodyStrong" style={styles.text} accessibilityLiveRegion="polite" testID="arcade-input-save-warning">
+      조작을 저장하지 못했어요. 다시 선택해 주세요.
+    </AppText>
+  );
+}
+
 const styles = StyleSheet.create({
   notice: { padding: 12, gap: 8, borderWidth: 2, borderRadius: 10, borderColor: '#9A3412', backgroundColor: '#FFF1C7' },
   text: { color: '#762E10' },

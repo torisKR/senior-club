@@ -87,7 +87,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   const { rolling, settle } = roller;
   const reduceMotion = useReduceMotion();
   const screenActive = useWorldActive();
-  const [mode, setChosenMode] = useArcadeInput('parkgolf');
+  const { mode, choose: setChosenMode, saveFailed: inputSaveFailed } = useArcadeInput('parkgolf');
   const placeBall = (position: Point) => {
     ballX.setValue(position.x * boardSize.current.width / 100);
     ballY.setValue(position.y * boardSize.current.height / 100);
@@ -423,6 +423,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
           ) : null}
           <ParkGolfControls
             mode={mode}
+            inputSaveFailed={inputSaveFailed}
             onModeChange={(next) => { triggerHaptic('light'); setChosenMode(next); }}
             aimAngle={aimAngle}
             powerStep={powerStep}

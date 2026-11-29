@@ -14,17 +14,24 @@ function readInput(key: string): ArcadeInput | null {
   }
 }
 
-export function useArcadeInput(game: 'parkgolf' | 'alkkagi'): [ArcadeInput, (choice: ArcadeInput) => void] {
+export function useArcadeInput(game: 'parkgolf' | 'alkkagi') {
   const key = `senior_club_${game}_input_v1`;
   const screenReader = useScreenReaderEnabled();
   const [choice, setChoice] = useState(() => readInput(key));
-  useEffect(() => storage.subscribe(key, () => setChoice(readInput(key))), [key]);
-  return [choice ?? (screenReader ? 'button' : 'drag'), (next) => {
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => storage.subscribe(key, () => {
+    setChoice(readInput(key));
+    setSaveFailed(false);
+  }), [key]);
+  const choose = (next: ArcadeInput) => {
     setChoice(next);
     try {
       storage.set(key, next);
+      setSaveFailed(false);
     } catch {
       // The current session can still use the selected controls.
+      setSaveFailed(true);
     }
-  }];
+  };
+  return { mode: choice ?? (screenReader ? 'button' : 'drag'), choose, saveFailed };
 }

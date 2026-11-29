@@ -46,7 +46,7 @@ const mocks = vi.hoisted(() => {
     finish: null as null | ((result: { finished: boolean }) => void),
   };
   // 알까기: TalkBack 여부(조작 방법 기본값)와 바둑판 끌기 제스처
-  const a11y = { screenReader: true, sendFocus: vi.fn() };
+  const a11y = { screenReader: true, sendFocus: vi.fn(), announce: vi.fn() };
   const gesture = { handlers: null as null | {
     onStartShouldSetPanResponder: (event: { nativeEvent: { locationX: number; locationY: number } }) => boolean;
     onPanResponderGrant: (event: { nativeEvent: { locationX: number; locationY: number } }) => void;
@@ -82,6 +82,7 @@ vi.mock('react-native', () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     sendAccessibilityEvent: mocks.a11y.sendFocus,
+    announceForAccessibility: mocks.a11y.announce,
     isScreenReaderEnabled: () => Promise.resolve(mocks.golf.screenReader && mocks.a11y.screenReader),
   },
   View: ({ children, testID, style, onLayout }: { children?: ReactNode; testID?: string; style?: unknown; onLayout?: typeof mocks.animation.layout }) => {
@@ -359,6 +360,23 @@ describe('arcade screens', () => {
       expect(mocks.arcade.settleFreeParkGolf).not.toHaveBeenCalled();
       expect(saved(journalKey)).toEqual(pending);
       expect(saved(key)).toEqual(savedRound);
+      await press('btn-parkgolf-replay-hole');
+      expect(saved(key)).toMatchObject({ strokes: 0, ballPos: hole.tee });
+      await press('parkgolf-power-1');
+      await press('btn-parkgolf-shoot');
+      await press('parkgolf-power-2');
+      await press('btn-parkgolf-shoot');
+      expect(container.textContent).toContain('첫 기록 2타');
+      const current = saved(journalKey);
+      expect(current).toMatchObject({ kind: 'finished', strokes: 2 });
+      expect(current.id).not.toBe(pending.id);
+      expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledExactlyOnceWith(current.id, 2 - hole.par, expect.any(String));
+      expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
+      expect(saved(`${journalKey}_orphaned_${pending.id}`)).toEqual(pending);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render(screens.ParkGolfArcadeScreen);
+      expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
       return;
     }
     expect(container.textContent).toContain('첫 기록 2타');
@@ -379,6 +397,38 @@ describe('arcade screens', () => {
     expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledTimes(2);
     expect(saved(journalKey)).toMatchObject({ kind: 'finished', strokes: 2 });
     expect(saved(journalKey).id).not.toBe('interrupted');
+  });
+
+  it.each([
+    ['ParkGolfArcadeScreen', 'btn-parkgolf-mode', 'btn-parkgolf-shoot', 'parkgolf'],
+    ['AlkkagiBoardScreen', 'alkkagi-mode-buttons', 'btn-alkkagi-flick', 'alkkagi'],
+  ] as const)('keeps the selected controls and reports a failed settings write in %s', async (screen, toggle, action, game) => {
+    mocks.golf.screenReader = false;
+    const key = `senior_club_${game}_input_v1`;
+    const write = Storage.prototype.setItem;
+    const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, raw) {
+      if (name === key) throw new Error('Injected settings write failure');
+      write.call(this, name, raw);
+    });
+    await render(screens[screen]);
+    const selectedAction = () => container.querySelector(`[data-testid="${action}"]`);
+    expect(selectedAction()).toBeNull();
+    await press(toggle);
+    expect(selectedAction()).not.toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+    const warning = '조작을 저장하지 못했어요. 다시 선택해 주세요.';
+    expect(container.textContent).toContain(warning);
+
+    fault.mockRestore();
+    // Golf offers the opposite mode on its toggle, then button mode again.
+    if (game === 'parkgolf') await press(toggle);
+    await press(toggle);
+    expect(container.textContent).not.toContain(warning);
+    expect(localStorage.getItem(key)).toBe('"button"');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(screens[screen]);
+    expect(selectedAction()).not.toBeNull();
   });
 
   it('shoots the golf ball by pulling back on the course and releasing', async () => {
@@ -626,7 +676,7 @@ describe('arcade screens', () => {
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('true');
     await press('btn-sacheonseong-hint');
     const pairResult = container.querySelector('[data-testid="sacheonseong-pair-result"]');
-    expect(pairResult?.getAttribute('aria-live')).toBe('polite');
+    expect(pairResult?.getAttribute('aria-live')).toBe('none');
     expect(pairResult?.textContent).toContain('1행 1열과 1행 2열');
     expect(container.textContent?.match(/1행 1열과 1행 2열/g)).toHaveLength(1);
     expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
@@ -639,6 +689,18 @@ describe('arcade screens', () => {
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-0"]')).toBeNull();
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
     expect(saved('senior_club_tile_round_v1').board[0][0].motifId).toBeNull();
+  });
+
+  it('announces the same hint once per press without moving TalkBack focus', async () => {
+    await render(screens.SacheonseongTileScreen);
+    await press('btn-sacheonseong-hint');
+    await press('btn-sacheonseong-hint');
+    const result = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    const hint = result?.textContent;
+    expect(hint).toContain('1행 1열과 1행 2열');
+    expect(mocks.a11y.announce.mock.calls).toEqual([[hint], [hint]]);
+    expect(result?.getAttribute('aria-live')).toBe('none');
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
   });
 
   it('focuses the next surviving tile once and gives it the visible pair result', async () => {

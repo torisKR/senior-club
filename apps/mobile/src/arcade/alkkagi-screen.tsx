@@ -23,7 +23,7 @@ import { useArcadeInput } from './use-arcade-input';
 import { useArcade } from './arcade-store';
 import { alkkagiStars } from './round-stars';
 import { RoundStarsView } from './round-stars-view';
-import { ArcadeSaveNotice } from './arcade-save-notice';
+import { ArcadeInputSaveNotice, ArcadeSaveNotice } from './arcade-save-notice';
 import { ArcadeQuickSettings } from './arcade-quick-settings';
 import { CompanionCoach } from '@/rpg/companion-coach';
 import { GAME_COACH } from '@/rpg/companion-lines';
@@ -183,7 +183,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   const [playback, setPlayback] = useState<AlkkagiPlayback | null>(null);
   const [opponentMoving, setOpponentMoving] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [inputMode, setInputMode] = useArcadeInput('alkkagi');
+  const { mode: inputMode, choose: setInputMode, saveFailed: inputSaveFailed } = useArcadeInput('alkkagi');
   const dragMode = inputMode === 'drag';
   // 동작 줄이기를 켜면 굴러가는 장면 없이 바로 결과를 보여 줍니다.
   const moving = playback !== null && reduceMotion === false;
@@ -429,6 +429,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
           </AppText>
           {/* 굴러가는 동안에도 그대로 둡니다 — 카드 높이가 바뀌면 바둑판이 화면에서 밀려납니다. */}
           <ModeSwitch dragMode={dragMode} stacked={stackControls} onChange={(drag) => { triggerHaptic('light'); setInputMode(drag ? 'drag' : 'button'); }} />
+          {inputSaveFailed ? <ArcadeInputSaveNotice /> : null}
           {dragMode ? null : (
             <>
               <AppText variant="caption" accessibilityLiveRegion="polite" style={styles.selectionGuide}>

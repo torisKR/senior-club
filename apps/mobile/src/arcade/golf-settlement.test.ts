@@ -124,3 +124,35 @@ it('tracks the first record, improvement, tie, and worse play independently for 
   expect(updates.map(({ line }) => line)).toEqual(['첫 기록 4타', '새 최고 기록 3타 · 이전 기록 4타', '내 최고 기록과 같아요 · 3타', '내 최고 기록 3타']);
   expect(golfRecordResult(null, 5)).toEqual({ best: 5, line: '첫 기록 5타' });
 });
+
+it('archives a detached completion only when the fresh shot can be committed atomically', () => {
+  const { tee, cup } = PARK_GOLF_HOLES[0];
+  const round: GolfRound = {
+    holeIndex: 0, ballPos: { x: cup.x, y: cup.y }, strokes: 2, aimAngle: 0, powerStep: 2,
+    holedBanner: null, lastShotNote: GOLF_HOLED_NOTE,
+  };
+  const activeRaw = JSON.stringify({ ...round, ballPos: tee, strokes: 1, lastShotNote: '' });
+  const old: PendingGolf = { id: 'old', kind: 'pending', hole: 1, strokes: 2, playedDate: '2026-11-29', roundRaw: JSON.stringify(round) };
+  const next = { ...old, id: 'fresh' };
+  const archiveKey = `${GOLF_COMPLETION_KEY}_orphaned_${old.id}`;
+  const start = () => beginGolfSettlement(rpg, next, round, (shot, entries) =>
+    rpg.guardedWrite(FREE_GOLF_ROUND_KEY, activeRaw, JSON.stringify(shot), undefined, entries) === 'written');
+  const oldRaw = JSON.stringify(old);
+  rpg.setString(FREE_GOLF_ROUND_KEY, old.roundRaw);
+  rpg.setString(GOLF_COMPLETION_KEY, oldRaw);
+  expect(start()).toBe(false);
+  expect(rpg.readStringStrict(archiveKey)).toBeNull();
+
+  rpg.setString(FREE_GOLF_ROUND_KEY, activeRaw);
+  times.fault = 'pending transaction';
+  expect(start()).toBe(false);
+  expect(rpg.readStringStrict(archiveKey)).toBeNull();
+  expect(rpg.readStringStrict(FREE_GOLF_ROUND_KEY)).toBe(activeRaw);
+  expect(rpg.readStringStrict(GOLF_COMPLETION_KEY)).toBe(oldRaw);
+
+  times.fault = '';
+  expect(start()).toBe(true);
+  expect(rpg.readStringStrict(archiveKey)).toBe(oldRaw);
+  expect(golfCompletion(rpg).value).toEqual(next);
+  expect(rpg.readStringStrict(FREE_GOLF_ROUND_KEY)).toBe(next.roundRaw);
+});

@@ -38,8 +38,17 @@ export function beginGolfSettlement(
 ): boolean {
   const current = golfCompletion(storage);
   if (current.status === 'protected') return false;
-  if (current.value?.kind === 'pending') return current.raw === JSON.stringify(completion);
-  return commit(round, [{ key: GOLF_COMPLETION_KEY, expected: current.raw, value: JSON.stringify(completion) }]);
+  const raw = JSON.stringify(completion);
+  const entries: RpgSaveEntry[] = [{ key: GOLF_COMPLETION_KEY, expected: current.raw, value: raw }];
+  if (current.status === 'valid' && current.value.kind === 'pending') {
+    if (current.value.id === completion.id) return current.raw === raw;
+    const saved = loadRoundState(storage, FREE_GOLF_ROUND_KEY, isGolfRound);
+    if (saved.status !== 'valid' || matchesGolfCompletion(current.value, saved)) return false;
+    // A detached completion cannot be paid safely. Preserve it verbatim when
+    // atomically saving the new shot and its own completion ID.
+    entries.push({ key: `${GOLF_COMPLETION_KEY}_orphaned_${current.value.id}`, expected: null, value: current.raw });
+  }
+  return commit(round, entries);
 }
 
 export function settleGolf({
