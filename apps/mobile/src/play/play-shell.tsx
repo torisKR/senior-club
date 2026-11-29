@@ -238,6 +238,11 @@ export function PlayShell(props: PlayShellProps) {
   };
   const toX = (event: GestureResponderEvent) => event.nativeEvent.locationX / scale;
   const playing = props.outcome === null && !props.paused;
+  const speakTimingCue = playing && Boolean(props.timingText) && props.timingActive === true;
+  useEffect(() => {
+    // A new timing window needs its own announcement even when the cue word repeats.
+    if (speakTimingCue) AccessibilityInfo.announceForAccessibility('지금');
+  }, [speakTimingCue]);
 
   return (
     <Screen testID={props.testID} scroll={false} contentContainerStyle={styles.screen}>
@@ -264,11 +269,6 @@ export function PlayShell(props: PlayShellProps) {
 
       {props.timingText && playing ? (
         <View style={styles.timingRow}>
-          <AppText variant="caption" color={PixelPalette.hanjiShade} selectable={false}
-            accessibilityLiveRegion="assertive" importantForAccessibility={props.timingActive ? 'yes' : 'no'}
-            style={styles.timingSpeech}>
-            {props.timingActive ? '지금' : ''}
-          </AppText>
           <AppText variant="caption" color={PixelPalette.ink} align="center" selectable={false}
             importantForAccessibility="no">{props.timingText}</AppText>
         </View>
@@ -377,10 +377,7 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', gap: 10 },
   easyButton: { flex: 1, minHeight: 72 },
   actionButton: { flex: 1.3, minHeight: 72 },
-  // Android announces changes to native Text. Match the backing color so
-  // the early utterance never draws a second visible cue.
   timingRow: { backgroundColor: PixelPalette.hanjiShade },
-  timingSpeech: { position: 'absolute', top: 0, left: 0 },
   resultScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: `${PixelPalette.outline}99` },
   resultScroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   result: { gap: 12, alignItems: 'stretch' },
