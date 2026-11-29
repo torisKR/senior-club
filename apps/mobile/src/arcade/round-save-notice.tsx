@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText, SeniorButton } from '@/components/ui';
-import { MemoryRpgStorage, type RpgKeyValueStorage } from '@/rpg/rpg-storage';
+import { MemoryRpgStorage, type RpgKeyValueStorage, type RpgSaveEntry } from '@/rpg/rpg-storage';
 import { saveRoundIfUnchanged, type RoundLoad, type RoundSaveStatus } from './round-save';
 
 export function useRoundSave<T>(storage: RpgKeyValueStorage, key: string, loaded: RoundLoad<T>, round: T) {
@@ -14,6 +14,24 @@ export function useRoundSave<T>(storage: RpgKeyValueStorage, key: string, loaded
   const [status, setStatus] = useState<RoundSaveStatus>(
     protectedSave ? 'protected' : storage instanceof MemoryRpgStorage ? 'volatile' : 'ready',
   );
+
+  const adopt = useCallback((raw: string) => {
+    expectedRaw.current = raw;
+    previous.current = raw;
+    setStatus('saved');
+  }, []);
+
+  const commit = useCallback((next: T, entries: readonly RpgSaveEntry[]) => {
+    if (protectedSave || conflict.current || storage instanceof MemoryRpgStorage) return false;
+    const raw = JSON.stringify(next);
+    const result = saveRoundIfUnchanged(storage, key, expectedRaw.current, raw, entries);
+    if (result === 'saved') {
+      adopt(raw);
+      return true;
+    }
+    setStatus(result);
+    return false;
+  }, [adopt, key, protectedSave, storage]);
 
   const retry = useCallback(() => {
     if (protectedSave || conflict.current) return;
@@ -29,7 +47,7 @@ export function useRoundSave<T>(storage: RpgKeyValueStorage, key: string, loaded
     retry();
   }, [serialized, retry]);
 
-  return { status, retry };
+  return { status, retry, commit, adopt };
 }
 
 export function RoundSaveNotice({ status, onRetry }: { status: RoundSaveStatus; onRetry: () => void }) {

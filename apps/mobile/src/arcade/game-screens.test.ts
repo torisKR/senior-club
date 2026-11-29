@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from 'react';
+import { act, createElement, type ReactNode, type RefCallback, type RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PARK_GOLF_HOLES, createInitialAlkkagiStones, createSacheonseongBoard } from './arcade-logic';
+import { PARK_GOLF_HOLES, createInitialAlkkagiStones, createSacheonseongBoard, createSacheonseongDeal, findFirstSacheonseongHint } from './arcade-logic';
 import { createSeededRandom } from './alkkagi-ai';
 import { shotToward } from './alkkagi-physics';
 import { resolveAlkkagiTurn } from './alkkagi-turn';
@@ -12,11 +12,23 @@ import { buttonShot, rollParkGolfShot, shotFromDrag } from './park-golf-physics'
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
   let nextAttempt = 0;
+  type Entry = { key: string; expected: string | null; value: string };
+  const writeEntries = (entries: readonly Entry[]) => {
+    if (entries.some(({ key, expected }) => (values.get(key) ?? null) !== expected)) return false;
+    entries.forEach(({ key, value }) => values.set(key, value));
+    return true;
+  };
   const storage = {
+    supportsGuardedWrites: true,
+    guardedWrite: (key: string, expected: string | null, value: string, _backup: unknown, entries: readonly Entry[] = []) => {
+      if (!entries.length) return 'unavailable';
+      return writeEntries([{ key, expected, value }, ...entries]) ? 'written' : 'conflict';
+    },
     getString: (key: string) => values.get(key) ?? null,
     setString: (key: string, value: string) => { values.set(key, value); },
   };
   const rpg = {
+    settleFreeParkGolfRpg: vi.fn((_quest: boolean, _npc: string, entries: readonly Entry[]) => writeEntries(entries)),
     completeQuestStep: vi.fn(), recordGameWithNpc: vi.fn(), recordStoryResult: vi.fn(), advanceOnboarding: vi.fn(),
   };
   const arcade = {
@@ -25,15 +37,30 @@ const mocks = vi.hoisted(() => {
     saveWriteFailed: false,
     retrySave: vi.fn(),
     appearance: { putter: 'persimmon', stone: 'black', tile: 'ivory_wood' },
+    settleFreeParkGolf: vi.fn((_id: string, _delta: number) => true),
     recordParkGolfClear: vi.fn(), recordAlkkagiWin: vi.fn(), recordSacheonseongClear: vi.fn(), triggerHaptic: vi.fn(),
   };
-  const textLayout = { width: 393, fontScale: 1, large: false };
+  const textLayout = { width: 393, fontScale: 1, scale: 3, large: false };
   const animation = {
     reduceMotion: true, values: [] as { value: number }[], stop: vi.fn(), layout: null as null | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void),
     finish: null as null | ((result: { finished: boolean }) => void),
   };
   // 알까기: TalkBack 여부(조작 방법 기본값)와 바둑판 끌기 제스처
-  const a11y = { screenReader: true };
+  const a11y = {
+    screenReader: true, sendFocus: vi.fn(), announce: vi.fn(),
+    active: true,
+    primary: null as 'tile' | 'shuffle' | 'complete' | null,
+    primaryLayout: 'measured' as 'measured' | 'failed' | 'missing' | 'delayed',
+    deferredMeasurement: null as null | (() => void),
+    viewport: { top: 0, height: 520, innerReady: true, resultReady: true },
+    resultLayout: null as typeof animation.layout,
+    screenLayout: null as typeof animation.layout,
+    primaryTop: 940,
+    scrollTo: vi.fn(({ y }: { y: number }) => { a11y.viewport.top = y; }),
+    horizontalScrollTo: vi.fn(),
+    horizontalOffset: 0,
+    listener: null as null | ((enabled: boolean) => void),
+  };
   const gesture = { handlers: null as null | {
     onStartShouldSetPanResponder: (event: { nativeEvent: { locationX: number; locationY: number } }) => boolean;
     onPanResponderGrant: (event: { nativeEvent: { locationX: number; locationY: number } }) => void;
@@ -45,6 +72,24 @@ const mocks = vi.hoisted(() => {
   const golf = { screenReader: true, pan: null as null | Pan };
   return { values, storage, rpg, arcade, textLayout, animation, a11y, gesture, golf, makeAttemptId: () => `attempt-${++nextAttempt}` };
 });
+
+type MeasureSuccess = (x: number, y: number, width: number, height: number) => void;
+type FocusTarget = 'tile' | 'shuffle' | 'complete' | 'result';
+function measuredNode<T extends HTMLElement>(node: T | null, target: FocusTarget | undefined): T | null {
+  if (!node || !target) return node;
+  const { a11y } = mocks;
+  const isPrimary = a11y.primary === target;
+  if (isPrimary && a11y.primaryLayout === 'missing') return null;
+  return Object.assign(node, {
+    measureLayout: (_parent: HTMLElement, success: MeasureSuccess, fail: () => void) => {
+      const measured = () => success(0, target === 'result' ? 280 : a11y.primaryTop, 100, 100);
+      if (target === 'result' && !a11y.viewport.resultReady) fail();
+      else if (!isPrimary || a11y.primaryLayout === 'measured') measured();
+      else if (a11y.primaryLayout === 'failed') fail();
+      else a11y.deferredMeasurement = measured;
+    },
+  });
+}
 
 vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles },
@@ -67,35 +112,98 @@ vi.mock('react-native', () => ({
     mocks.golf.pan = config; mocks.gesture.handlers = config; return { panHandlers: {} };
   } },
   AccessibilityInfo: {
-    addEventListener: () => ({ remove: () => {} }),
+    addEventListener: (event: string, listener: (enabled: boolean) => void) => {
+      if (event === 'screenReaderChanged') mocks.a11y.listener = listener;
+      return { remove: () => { mocks.a11y.listener = null; } };
+    },
+    sendAccessibilityEvent: mocks.a11y.sendFocus,
+    announceForAccessibility: mocks.a11y.announce,
     isScreenReaderEnabled: () => Promise.resolve(mocks.golf.screenReader && mocks.a11y.screenReader),
   },
-  View: ({ children, testID, style, onLayout }: { children?: ReactNode; testID?: string; style?: unknown; onLayout?: typeof mocks.animation.layout }) => {
-    if (onLayout) mocks.animation.layout = onLayout;
-    return createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(style) }, children);
+  View: ({ children, testID, style, onLayout, accessibilityLabel, importantForAccessibility, ref }: {
+    children?: ReactNode; testID?: string; style?: unknown; onLayout?: typeof mocks.animation.layout;
+    accessibilityLabel?: string; importantForAccessibility?: string; ref?: RefCallback<HTMLDivElement>;
+  }) => {
+    if (onLayout) {
+      mocks.animation.layout = onLayout;
+      if (ref) mocks.a11y.resultLayout = onLayout;
+    }
+    return createElement('div', {
+      'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
+      'aria-hidden': importantForAccessibility === 'no-hide-descendants' || undefined,
+      ref: ref && ((node: HTMLDivElement | null) => {
+        const target = node?.querySelector('[data-testid="sacheonseong-pair-result"]') ? 'result' : 'complete';
+        ref(measuredNode(node, target));
+      }),
+    }, children);
   },
-  ScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
-  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, style }: {
-    children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
-    accessibilityState?: { selected?: boolean }; style?: unknown;
+  ScrollView: ({ children, ref, onLayout, onScroll, accessibilityLabel, importantForAccessibility }: {
+    children?: ReactNode; ref?: RefObject<{ scrollTo: typeof mocks.a11y.horizontalScrollTo } | null>;
+    onLayout?: typeof mocks.animation.layout;
+    onScroll?: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
+    accessibilityLabel?: string; importantForAccessibility?: string;
+  }) => createElement('div', {
+    'aria-label': accessibilityLabel,
+    'aria-hidden': importantForAccessibility === 'no-hide-descendants' || undefined,
+    ref: ref && ((node: HTMLDivElement | null) => {
+      ref.current = node ? { scrollTo: mocks.a11y.horizontalScrollTo } : null;
+      if (node) {
+        onLayout?.({ nativeEvent: { layout: { width: mocks.textLayout.width - 32, height: 260 } } });
+        onScroll?.({ nativeEvent: { contentOffset: { x: mocks.a11y.horizontalOffset } } });
+      }
+    }),
+  }, children),
+  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, disabled, style, ref }: {
+    ref?: React.Ref<HTMLButtonElement>; children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
+    accessibilityState?: { selected?: boolean }; disabled?: boolean; style?: unknown;
   }) => createElement('button', {
     'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
-    'aria-pressed': accessibilityState?.selected, onClick: onPress,
+    'aria-pressed': accessibilityState?.selected, disabled, onClick: onPress,
+    ref: typeof ref === 'function' ? (node: HTMLButtonElement | null) => ref(measuredNode(
+      node, testID?.startsWith('sacheonseong-tile-') ? 'tile' : undefined,
+    )) : ref,
   }, children),
 }));
 vi.mock('expo-image', () => ({ Image: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => mocks.makeAttemptId() }));
 vi.mock('@/components/ui', () => ({
-  Screen: ({ children, scrollViewProps }: { children?: ReactNode; scrollViewProps?: { scrollEnabled?: boolean } }) =>
-    createElement('main', { 'data-scroll-enabled': String(scrollViewProps?.scrollEnabled ?? true) }, children),
+  Screen: ({ children, scrollViewProps, scrollRef }: {
+    children?: ReactNode;
+    scrollViewProps?: {
+      scrollEnabled?: boolean;
+      onLayout?: typeof mocks.animation.layout;
+      onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+    };
+    scrollRef?: RefObject<{ getInnerViewRef: () => HTMLElement | null; scrollTo: typeof mocks.a11y.scrollTo } | null>;
+  }) => createElement('main', {
+    'data-scroll-enabled': String(scrollViewProps?.scrollEnabled ?? true),
+    ref: scrollRef && ((node: HTMLElement | null) => {
+      const { viewport, scrollTo } = mocks.a11y;
+      scrollRef.current = node ? { getInnerViewRef: () => viewport.innerReady ? node : null, scrollTo } : null;
+      mocks.a11y.screenLayout = scrollViewProps?.onLayout ?? null;
+      if (node) {
+        scrollViewProps?.onLayout?.({ nativeEvent: { layout: { width: mocks.textLayout.width, height: viewport.height } } });
+        scrollViewProps?.onScroll?.({ nativeEvent: { contentOffset: { y: viewport.top } } });
+      }
+    }),
+  }, children),
   Card: ({ children }: { children?: ReactNode }) => createElement('section', null, children),
-  AppText: ({ children, style, variant }: { children?: ReactNode; style?: unknown; variant?: string }) =>
-    createElement('span', { 'data-style': JSON.stringify(style), 'data-variant': variant }, children),
-  SeniorButton: ({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) =>
-    createElement('button', { 'data-testid': testID, onClick: onPress }, label),
+  AppText: ({ children, style, variant, testID, accessibilityLiveRegion }: {
+    children?: ReactNode; style?: unknown; variant?: string; testID?: string; accessibilityLiveRegion?: string;
+  }) => createElement('span', {
+    'data-style': JSON.stringify(style), 'data-variant': variant, 'data-testid': testID, 'aria-live': accessibilityLiveRegion,
+  }, children),
+  SeniorButton: ({ label, leftAccessory, onPress, testID, accessibilityLabel, ref }: {
+    label: string; leftAccessory?: ReactNode; onPress: () => void; testID?: string;
+    accessibilityLabel?: string; ref?: RefCallback<HTMLButtonElement>;
+  }) => createElement('button', {
+    'data-testid': testID, 'data-has-icon': Boolean(leftAccessory), onClick: onPress,
+    'aria-label': accessibilityLabel, ref: ref && ((node: HTMLButtonElement | null) => ref(measuredNode(node, 'shuffle'))),
+  }, label),
 }));
 vi.mock('@/constants/theme', () => ({
-  FontWeights: { strong: 'bold', emphasis: 'bold' }, Layout: { screenPadding: 16 },
+  LineHeights: { large: { caption: 27 }, standard: { caption: 23 } },
+  FontWeights: { strong: 'bold', emphasis: 'bold' }, Layout: { screenPadding: 16, maxContentWidth: 720 },
   Radius: { sm: 4, md: 8, lg: 12, pill: 999 }, Spacing: { xs: 4, sm: 8, md: 16, xxxl: 48 },
 }));
 vi.mock('@/audio/sound-manager', () => ({ playSfx: vi.fn() }));
@@ -108,7 +216,7 @@ vi.mock('@/rpg/companion-lines', () => ({ GAME_COACH: { parkgolf: 'captain', alk
 vi.mock('@/rpg/rpg-store', () => ({ useRpg: () => mocks.rpg }));
 vi.mock('@/rpg/rpg-db', () => ({ getRpgStorage: () => mocks.storage }));
 vi.mock('./arcade-store', () => ({ useArcade: () => mocks.arcade }));
-vi.mock('@/world/use-world-active', () => ({ useWorldActive: () => true }));
+vi.mock('@/world/use-world-active', () => ({ useWorldActive: () => mocks.a11y.active }));
 vi.mock('@/audio/focused-background-audio', () => ({ FocusedBackgroundAudio: () => null }));
 vi.mock('@/audio/bgm', () => ({ BGM_CLUB_LOUNGE: 1 }));
 vi.mock('./round-stars-view', () => ({ RoundStarsView: () => null }));
@@ -121,11 +229,17 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('require', () => 1);
   mocks.values.clear();
+  localStorage.clear();
   mocks.animation.reduceMotion = true;
   mocks.animation.values = [];
   mocks.animation.layout = null;
   mocks.animation.finish = null;
   mocks.a11y.screenReader = true;
+  Object.assign(mocks.a11y, {
+    primary: null, primaryLayout: 'measured', deferredMeasurement: null, primaryTop: 20,
+    active: true, screenLayout: null, resultLayout: null, horizontalOffset: 0, listener: null,
+  });
+  Object.assign(mocks.a11y.viewport, { top: 0, height: 520, innerReady: true, resultReady: true });
   mocks.gesture.handlers = null;
   Object.assign(mocks.golf, { screenReader: true, pan: null });
   mocks.arcade.saveReadProtected = false;
@@ -145,6 +259,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.parentNode?.removeChild(container);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -163,6 +278,43 @@ async function pressLabel(label: string) {
   await act(async () => button!.click());
 }
 const saved = (key: string) => JSON.parse(mocks.values.get(key) ?? 'null');
+
+async function matchLastSacheonseongPair(storyChapter?: string, lastRow = 0) {
+  const board = createSacheonseongBoard().map((row) => row.map((cell) => ({
+    ...cell, motifId: cell.row === lastRow && cell.col < 2 ? 'crane' : null,
+  })));
+  const roundKey = storyChapter ? `senior_club_tile_round_v1_story_${storyChapter}` : 'senior_club_tile_round_v1';
+  mocks.values.set(roundKey, JSON.stringify({
+    stageNum: 1, board, combo: 11, maxCombo: 11, statusMessage: '마지막 두 장', storyAttemptId: storyChapter ? 'last-pair' : undefined,
+  }));
+  mocks.rpg.recordStoryResult.mockReturnValue(true);
+  await render(() => createElement<{ storyChapter?: string }>(screens.SacheonseongTileScreen, { storyChapter }));
+  await press(`sacheonseong-tile-${lastRow}-0`);
+  await press(`sacheonseong-tile-${lastRow}-1`);
+  await flushFocus();
+}
+
+async function flushFocus() {
+  for (let i = 0; i < 5; i += 1) {
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+  }
+}
+
+const tileRoundKey = 'senior_club_tile_round_v1';
+async function reachNoPairBoard() {
+  mocks.values.set(tileRoundKey, JSON.stringify({
+    stageNum: 2, board: createSacheonseongDeal(2).board, combo: 0, maxCombo: 0, statusMessage: '2국',
+  }));
+  await render(screens.SacheonseongTileScreen);
+  const pairs = [
+    ['0-1', '0-4'], ['0-5', '1-1'], ['1-0', '3-0'], ['1-4', '1-5'],
+    ['0-0', '2-4'], ['2-0', '2-5'], ['2-1', '3-5'], ['3-1', '3-2'],
+  ];
+  for (const [first, second] of pairs) {
+    await press(`sacheonseong-tile-${first}`);
+    await press(`sacheonseong-tile-${second}`);
+  }
+}
 
 const stonePlace = (id: string): { left: number; top: number } => Object.assign({}, ...JSON.parse(
   container.querySelector(`[data-testid="alkkagi-stone-${id}"]`)!.getAttribute('data-style')!).flat(Infinity).filter(Boolean));
@@ -291,6 +443,125 @@ describe('arcade screens', () => {
     expect(saved('senior_club_golf_round_v1').strokes).toBe(1);
   });
 
+  it('freezes shot controls and preserves the settlement snapshot while the ball rolls into the cup', async () => {
+    const key = 'senior_club_golf_round_v1';
+    const journalKey = 'senior_club_golf_completion_v1';
+    const hole = PARK_GOLF_HOLES[0];
+    mocks.values.set(key, JSON.stringify({
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
+    }));
+    mocks.animation.reduceMotion = false;
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-shoot');
+    expect(container.textContent).toContain('공이 굴러가고 있어요');
+    const pending = saved(journalKey);
+    expect(pending.kind).toBe('pending');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="오른쪽 15도"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="parkgolf-power-3"]')?.disabled).toBe(true);
+    await press('parkgolf-power-3');
+    expect(mocks.values.get(key)).toBe(pending.roundRaw);
+
+    mocks.animation.reduceMotion = true;
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.textContent).toContain('첫 기록 2타');
+    expect(saved(journalKey)).toMatchObject({ kind: 'finished', id: pending.id });
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
+  });
+
+  it.each(['aim', 'newer shot'] as const)('reopens an interrupted settlement with changed %s safely', async (change) => {
+    const key = 'senior_club_golf_round_v1';
+    const journalKey = 'senior_club_golf_completion_v1';
+    const hole = PARK_GOLF_HOLES[0];
+    const tee = {
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
+    };
+    const holed = {
+      ...tee, ballPos: { x: hole.cup.x, y: hole.cup.y }, strokes: 2, lastShotNote: '공이 홀컵 한가운데로 들어갔어요!',
+    };
+    const pending = { id: 'interrupted', kind: 'pending', hole: 1, strokes: 2, playedDate: '2026-11-29', roundRaw: JSON.stringify(holed) };
+    const savedRound = { ...holed, aimAngle: 15, powerStep: 3, strokes: change === 'aim' ? 2 : 3 };
+    mocks.values.set(key, JSON.stringify(savedRound));
+    mocks.values.set(journalKey, JSON.stringify(pending));
+
+    await render(screens.ParkGolfArcadeScreen);
+    if (change === 'newer shot') {
+      expect(mocks.arcade.settleFreeParkGolf).not.toHaveBeenCalled();
+      expect(saved(journalKey)).toEqual(pending);
+      expect(saved(key)).toEqual(savedRound);
+      await press('btn-parkgolf-replay-hole');
+      expect(saved(key)).toMatchObject({ strokes: 0, ballPos: hole.tee });
+      await press('parkgolf-power-1');
+      await press('btn-parkgolf-shoot');
+      await press('parkgolf-power-2');
+      await press('btn-parkgolf-shoot');
+      expect(container.textContent).toContain('첫 기록 2타');
+      const current = saved(journalKey);
+      expect(current).toMatchObject({ kind: 'finished', strokes: 2 });
+      expect(current.id).not.toBe(pending.id);
+      expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledExactlyOnceWith(current.id, 2 - hole.par, expect.any(String));
+      expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
+      expect(saved(`${journalKey}_orphaned_${pending.id}`)).toEqual(pending);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render(screens.ParkGolfArcadeScreen);
+      expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(container.textContent).toContain('첫 기록 2타');
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledExactlyOnceWith('interrupted', 2 - hole.par, '2026-11-29');
+    expect(saved(key)).toMatchObject({ aimAngle: 15, powerStep: 3 });
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(screens.ParkGolfArcadeScreen);
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    await press('btn-parkgolf-replay-hole');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    mocks.values.set(key, JSON.stringify(tee));
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-shoot');
+    expect(container.textContent).toContain('내 최고 기록과 같아요 · 2타');
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledTimes(2);
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledTimes(2);
+    expect(saved(journalKey)).toMatchObject({ kind: 'finished', strokes: 2 });
+    expect(saved(journalKey).id).not.toBe('interrupted');
+  });
+
+  it.each([
+    ['ParkGolfArcadeScreen', 'btn-parkgolf-mode', 'btn-parkgolf-shoot', 'parkgolf'],
+    ['AlkkagiBoardScreen', 'alkkagi-mode-buttons', 'btn-alkkagi-flick', 'alkkagi'],
+  ] as const)('keeps the selected controls and reports a failed settings write in %s', async (screen, toggle, action, game) => {
+    mocks.golf.screenReader = false;
+    const key = `senior_club_${game}_input_v1`;
+    const write = Storage.prototype.setItem;
+    const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, raw) {
+      if (name === key) throw new Error('Injected settings write failure');
+      write.call(this, name, raw);
+    });
+    await render(screens[screen]);
+    const selectedAction = () => container.querySelector(`[data-testid="${action}"]`);
+    expect(selectedAction()).toBeNull();
+    await press(toggle);
+    expect(selectedAction()).not.toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+    const warning = '조작을 저장하지 못했어요. 다시 선택해 주세요.';
+    expect(container.textContent).toContain(warning);
+
+    fault.mockRestore();
+    // Golf offers the opposite mode on its toggle, then button mode again.
+    if (game === 'parkgolf') await press(toggle);
+    await press(toggle);
+    expect(container.textContent).not.toContain(warning);
+    expect(localStorage.getItem(key)).toBe('"button"');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(screens[screen]);
+    expect(selectedAction()).not.toBeNull();
+  });
+
   it('shoots the golf ball by pulling back on the course and releasing', async () => {
     mocks.golf.screenReader = false;
     await render(screens.ParkGolfArcadeScreen);
@@ -338,7 +609,8 @@ describe('arcade screens', () => {
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({ ...round, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 } }));
     await render(screens.ParkGolfArcadeScreen);
     await press('btn-parkgolf-shoot');
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledWith(2 - hole.par);
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledWith(expect.any(String), 2 - hole.par, expect.any(String));
+    expect(container.textContent).toContain('첫 기록 2타');
     expect(saved('senior_club_golf_round_v1')).toMatchObject({ strokes: 2, ballPos: { x: hole.cup.x, y: hole.cup.y } });
 
     // 파+7타째를 놓치면 끝없이 이어지지 않고 처음 자리에서 다시 시작합니다(보상 없음).
@@ -534,6 +806,11 @@ describe('arcade screens', () => {
     await press('sacheonseong-tile-0-2');
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('true');
     await press('btn-sacheonseong-hint');
+    const pairResult = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    expect(pairResult?.getAttribute('aria-live')).toBe('none');
+    expect(pairResult?.textContent).toContain('1행 1열과 1행 2열');
+    expect(container.textContent?.match(/1행 1열과 1행 2열/g)).toHaveLength(1);
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('false');
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-0"]')?.getAttribute('aria-label')).toContain('힌트');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
@@ -543,6 +820,315 @@ describe('arcade screens', () => {
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-0"]')).toBeNull();
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
     expect(saved('senior_club_tile_round_v1').board[0][0].motifId).toBeNull();
+  });
+
+  it('announces the same hint once per press without moving TalkBack focus', async () => {
+    await render(screens.SacheonseongTileScreen);
+    await press('btn-sacheonseong-hint');
+    await press('btn-sacheonseong-hint');
+    const result = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    const hint = result?.textContent;
+    expect(hint).toContain('1행 1열과 1행 2열');
+    expect(mocks.a11y.announce.mock.calls).toEqual([[hint], [hint]]);
+    expect(result?.getAttribute('aria-live')).toBe('none');
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
+  });
+
+  it('focuses the next surviving tile once and gives it the visible pair result', async () => {
+    vi.useFakeTimers();
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    const following = container.querySelector('[data-testid="sacheonseong-tile-0-2"]');
+    expect(following?.getAttribute('aria-label')).toContain('짝을 맞췄어요');
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(following, 'focus');
+    await press('sacheonseong-tile-0-2');
+    expect(following?.getAttribute('aria-label')).not.toContain('짝을 맞췄어요');
+  });
+
+  describe.each(['measured', 'missing', 'failed'] as const)('Sacheonseong match focus with %s primary', (primaryLayout) => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      Object.assign(mocks.a11y, { primaryLayout, primaryTop: 620 });
+      mocks.a11y.viewport.top = 520;
+    });
+
+    it.each([
+      { width: 360, fontScale: 1, large: false },
+      { width: 360, fontScale: 1.5, large: true },
+    ])('shows the first match result and offers the next tile at font scale $fontScale', async (layout) => {
+      Object.assign(mocks.textLayout, layout);
+      mocks.a11y.primary = 'tile';
+      await render(screens.SacheonseongTileScreen);
+      await press('sacheonseong-tile-0-0');
+      await press('sacheonseong-tile-0-1');
+      await flushFocus();
+
+      const next = container.querySelector('[data-testid="sacheonseong-tile-0-2"]');
+      const result = container.querySelector('[data-testid="sacheonseong-pair-result"]')?.parentElement;
+      const target = primaryLayout === 'measured' ? next : result;
+      const label = target?.getAttribute('aria-label');
+      expect(label).toContain('짝을 맞췄어요');
+      expect(label).toContain('1번 연속');
+      expect(label).toContain('남은 패 22장');
+      expect(next?.getAttribute('aria-label')).toContain('홍매화 패 (梅), 1행 3열');
+      if (primaryLayout === 'measured') {
+        expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+        expect(result?.getAttribute('aria-label')).toBeNull();
+      } else {
+        expect(mocks.a11y.scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 268, animated: false });
+        expect(mocks.a11y.scrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+        expect(label).toContain('다음 패');
+        expect(next?.getAttribute('aria-label')).not.toContain('짝을 맞췄어요');
+      }
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(target, 'focus');
+      expect(mocks.a11y.announce).not.toHaveBeenCalled();
+      expect(mocks.a11y.horizontalScrollTo).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="sacheonseong-match-path"]')).not.toBeNull();
+      const round = saved(tileRoundKey);
+      expect(round.combo).toBe(1);
+      expect(round.board.flat().filter((cell: { motifId: string | null }) => cell.motifId)).toHaveLength(22);
+      expect(mocks.arcade.recordSacheonseongClear).not.toHaveBeenCalled();
+      await press('sacheonseong-tile-0-2');
+      expect(next?.getAttribute('aria-pressed')).toBe('true');
+      await act(async () => vi.advanceTimersByTimeAsync(950));
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(1);
+    });
+
+    it('reaches the real stage 2 dead end, restores it silently and can shuffle', async () => {
+      mocks.a11y.primary = 'shuffle';
+      Object.assign(mocks.textLayout, { width: 360, fontScale: 1.5, large: true });
+      await reachNoPairBoard();
+      await flushFocus();
+
+      const board = saved(tileRoundKey).board;
+      const shuffle = container.querySelector('[data-testid="btn-sacheonseong-shuffle"]');
+      const result = container.querySelector('[data-testid="sacheonseong-pair-result"]')?.parentElement;
+      const target = primaryLayout === 'measured' ? shuffle : result;
+      const label = target?.getAttribute('aria-label');
+      expect(label).toContain('남은 패 8장');
+      expect(label).toContain('이어질 짝이 없어요');
+      expect(label).toContain('패 다시 섞기');
+      if (primaryLayout === 'measured') {
+        expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+      } else {
+        expect(shuffle?.getAttribute('aria-label')).toBe('패 다시 섞기');
+        expect(mocks.a11y.scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 268, animated: false });
+        expect(mocks.a11y.scrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+      }
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(target, 'focus');
+      expect(mocks.a11y.announce).not.toHaveBeenCalled();
+      expect(findFirstSacheonseongHint(board)).toBeNull();
+      await act(async () => root.render(null));
+      await render(screens.SacheonseongTileScreen);
+      await flushFocus();
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-testid="btn-sacheonseong-shuffle"]')?.getAttribute('aria-label')).toBe('패 다시 섞기');
+      await press('btn-sacheonseong-shuffle');
+      const shuffled = saved(tileRoundKey);
+      expect(shuffled.combo).toBe(8);
+      expect(shuffled.maxCombo).toBe(8);
+      expect(shuffled.statusMessage).not.toContain('짝을 맞췄어요');
+      const motifs = (cells: typeof board) => cells.flat().map((cell: { motifId: string | null }) => cell.motifId).sort();
+      expect(motifs(shuffled.board)).toEqual(motifs(board));
+      expect(findFirstSacheonseongHint(shuffled.board)).not.toBeNull();
+      expect(mocks.arcade.recordSacheonseongClear).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="sacheonseong-match-path"]')).toBeNull();
+    });
+
+    it.each([
+      [undefined, '다음 스테이지 대국 시작하기'],
+      ['chapter_3', '이야기 도전 다시 하기'],
+    ])('exposes one completion summary and the next action in chapter %s', async (chapter, nextAction) => {
+      mocks.a11y.primary = 'complete';
+      Object.assign(mocks.textLayout, { width: 360, fontScale: 1.5, large: true });
+      await matchLastSacheonseongPair(chapter, 3);
+
+      const exposed = (selector: string) => [...container.querySelectorAll(selector)]
+        .filter((node) => !node.closest('[aria-hidden="true"]'));
+      const summaries = exposed('[aria-label*="제1국 모든 전통 패 제거 완료"]');
+      expect(summaries).toHaveLength(1);
+      expect(exposed('[aria-label^="사천성 패판"]')).toHaveLength(0);
+      const [summary] = summaries;
+      expect(summary?.getAttribute('aria-label')).toContain('별 3개');
+      if (chapter) expect(summary?.getAttribute('aria-label')).toContain('이야기 목표를 마쳤습니다');
+      if (primaryLayout === 'measured') {
+        expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+      } else {
+        expect(summary?.getAttribute('aria-label')).toContain(nextAction);
+        expect(mocks.a11y.scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 268, animated: false });
+        expect(mocks.a11y.scrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+      }
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(summary, 'focus');
+      expect(mocks.a11y.announce).not.toHaveBeenCalled();
+      expect(mocks.arcade.recordSacheonseongClear).toHaveBeenCalledExactlyOnceWith(12);
+      expect(mocks.rpg.recordStoryResult).toHaveBeenCalledTimes(chapter ? 1 : 0);
+      await press('btn-sacheonseong-next');
+      const round = saved(chapter ? `${tileRoundKey}_story_${chapter}` : tileRoundKey);
+      expect(round).toMatchObject({ stageNum: chapter ? 1 : 2, combo: 0, maxCombo: 0 });
+      expect(container.querySelectorAll('[data-testid^="sacheonseong-tile-"]')).toHaveLength(24);
+      await flushFocus();
+      expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each([false, true])('waits for the scroll container and result layout (cancelled %s)', async (cancelled) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.a11y, { primary: 'tile', primaryLayout: 'missing' });
+    Object.assign(mocks.a11y.viewport, { top: 520, height: 0, innerReady: false, resultReady: false });
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
+
+    Object.assign(mocks.a11y.viewport, { innerReady: true, height: 520 });
+    await act(async () => mocks.a11y.screenLayout?.({ nativeEvent: { layout: { width: 360, height: 520 } } }));
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
+    if (cancelled) await press('sacheonseong-tile-0-2');
+    mocks.a11y.viewport.resultReady = true;
+    await act(async () => mocks.a11y.resultLayout?.({ nativeEvent: { layout: { width: 328, height: 100 } } }));
+    await flushFocus();
+    expect(mocks.a11y.scrollTo).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+  });
+
+  it.each([true, false])('preserves a visible result and only scrolls for a measured tile with reader %s', async (screenReader) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.a11y, { screenReader, primary: 'tile', primaryTop: 20, horizontalOffset: 200 });
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(screenReader ? 1 : 0);
+    expect(mocks.a11y.horizontalScrollTo).toHaveBeenCalledTimes(screenReader ? 1 : 0);
+    expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+    if (screenReader) {
+      expect(mocks.a11y.horizontalScrollTo).toHaveBeenCalledWith({ x: expect.any(Number), animated: false });
+      expect(mocks.a11y.horizontalScrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(950));
+    expect(container.querySelector('[data-testid="sacheonseong-match-path"]')).toBeNull();
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(screenReader ? 1 : 0);
+  });
+
+  it.each([
+    ['first tile fully visible', 1, 20, '0-4', '0-5', '1-0', false],
+    ['last tile clipped by two dp', 2, 12, '0-1', '0-4', '0-5', true],
+    ['last tile visibly clipped control', 2, 0, '0-1', '0-4', '0-5', true],
+    ['last tile fully visible control', 2, 16, '0-1', '0-4', '0-5', false],
+  ] as const)('accounts for the board border before focusing the next tile: %s', async (_name, stageNum, horizontalOffset, first, second, next, needsScroll) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.textLayout, { width: 360, fontScale: 1.5, large: true });
+    Object.assign(mocks.a11y, { primary: 'tile', primaryTop: 20, horizontalOffset });
+    if (stageNum === 2) {
+      mocks.values.set(tileRoundKey, JSON.stringify({
+        stageNum, board: createSacheonseongDeal(2).board, combo: 0, maxCombo: 0, statusMessage: '2국',
+      }));
+    }
+    await render(screens.SacheonseongTileScreen);
+    await press(`sacheonseong-tile-${first}`);
+    await press(`sacheonseong-tile-${second}`);
+    await flushFocus();
+    const target = container.querySelector(`[data-testid="sacheonseong-tile-${next}"]`);
+    expect(target?.getAttribute('aria-label')).toContain('짝을 맞췄어요');
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(target, 'focus');
+    if (needsScroll) {
+      expect(mocks.a11y.horizontalScrollTo).toHaveBeenCalledExactlyOnceWith({ x: expect.any(Number), animated: false });
+      expect(mocks.a11y.horizontalScrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+    } else {
+      expect(mocks.a11y.horizontalScrollTo).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps the viewport when the fallback is already visible', async () => {
+    vi.useFakeTimers();
+    Object.assign(mocks.a11y, { primary: 'tile', primaryLayout: 'failed' });
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(
+      container.querySelector('[data-testid="sacheonseong-pair-result"]')?.parentElement, 'focus',
+    );
+    expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it.each(['tile', 'hint', 'shuffle', 'leave', 'disable', 'unmount'])('ignores a late layout callback after %s', async (action) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.a11y, { primary: 'tile', primaryLayout: 'delayed' });
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    await flushFocus();
+    const late = mocks.a11y.deferredMeasurement;
+    expect(late).not.toBeNull();
+
+    if (action === 'tile') await press('sacheonseong-tile-0-2');
+    if (action === 'hint') await press('btn-sacheonseong-hint');
+    if (action === 'shuffle') await press('btn-sacheonseong-shuffle');
+    if (action === 'leave') {
+      mocks.a11y.active = false;
+      await render(screens.SacheonseongTileScreen);
+    }
+    if (action === 'disable') await act(async () => mocks.a11y.listener?.(false));
+    if (action === 'unmount') await act(async () => root.render(null));
+    await act(async () => late?.());
+    await flushFocus();
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
+    expect(mocks.a11y.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, '다음 스테이지 대국 시작하기'],
+    ['chapter_3', '이야기 도전 다시 하기'],
+  ])('focuses the completion card once and keeps the next action for chapter %s', async (chapter, nextAction) => {
+    vi.useFakeTimers();
+    mocks.a11y.primary = 'complete';
+    await matchLastSacheonseongPair(chapter);
+
+    const result = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    const next = container.querySelector('[data-testid="btn-sacheonseong-next"]');
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(1);
+    const [target, event] = mocks.a11y.sendFocus.mock.calls[0];
+    expect(event).toBe('focus');
+    expect(target.getAttribute('aria-label')).toContain('제1국 모든 전통 패 제거 완료! (+290 CP · 인장 +1)');
+    expect(target.getAttribute('aria-label')).toContain('별 3개');
+    if (chapter) expect(target.getAttribute('aria-label')).toContain('이야기 목표를 마쳤습니다');
+    expect(target.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+    expect(next?.textContent).toContain(nextAction);
+    expect(target.nextElementSibling?.contains(next)).toBe(true);
+    expect(result?.getAttribute('aria-live')).toBe('none');
+    expect(mocks.a11y.announce).not.toHaveBeenCalled();
+    expect(mocks.arcade.recordSacheonseongClear).toHaveBeenCalledExactlyOnceWith(12);
+  });
+
+  it.each([
+    [undefined, '다음 스테이지 대국 시작하기'],
+    ['chapter_3', '이야기 도전 다시 하기'],
+  ])('conveys completion and the next action once when card measurement fails for chapter %s', async (chapter, nextAction) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.a11y, { primary: 'complete', primaryLayout: 'failed' });
+    await matchLastSacheonseongPair(chapter);
+
+    const result = container.querySelector('[data-testid="sacheonseong-pair-result"]');
+    expect(result?.textContent).toBe('남은 패 0장');
+    expect(result?.getAttribute('aria-live')).toBe('none');
+    const target = result?.parentElement;
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(target, 'focus');
+    expect(target?.getAttribute('aria-label')).toContain('제1국 모든 전통 패 제거 완료! (+290 CP · 인장 +1)');
+    expect(target?.getAttribute('aria-label')).toContain('별 3개');
+    expect(target?.getAttribute('aria-label')).toContain(nextAction);
+    if (chapter) expect(target?.getAttribute('aria-label')).toContain('이야기 목표를 마쳤습니다');
+    expect(mocks.a11y.announce).not.toHaveBeenCalled();
+    expect(mocks.arcade.recordSacheonseongClear).toHaveBeenCalledExactlyOnceWith(12);
+
+    await press('btn-sacheonseong-next');
+    expect(target?.getAttribute('aria-label')).toBeNull();
+    expect(result?.getAttribute('aria-live')).toBe('polite');
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(1);
   });
 
   it('starts and saves a new varied stage after a completed round', async () => {
@@ -560,6 +1146,42 @@ describe('arcade screens', () => {
     );
     await press('btn-sacheonseong-hint');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
+  });
+
+  it('shows the shuffle icon and button text when reopening a saved board', async () => {
+    const board = createSacheonseongBoard().map((row) => row.map((cell) =>
+      cell.row === 0 && cell.col < 2 ? { ...cell, motifId: null } : cell,
+    ));
+    const remainingMotifs = board.flat().flatMap((cell) => cell.motifId ? [cell.motifId] : []).sort();
+    mocks.values.set('senior_club_tile_round_v1', JSON.stringify({
+      stageNum: 1, board, combo: 1, maxCombo: 1, statusMessage: '짝맞춤 성공!',
+    }));
+    await render(screens.SacheonseongTileScreen);
+    const shuffle = container.querySelector<HTMLButtonElement>('[data-testid="btn-sacheonseong-shuffle"]');
+    expect(shuffle?.textContent).toBe('패 다시 섞기');
+    expect(shuffle?.dataset.hasIcon).toBe('true');
+    await press('btn-sacheonseong-shuffle');
+    const round = saved('senior_club_tile_round_v1');
+    const shuffledBoard = round.board as typeof board;
+    expect(shuffledBoard).not.toEqual(board);
+    expect(shuffledBoard[0].slice(0, 2)).toEqual(board[0].slice(0, 2));
+    expect(shuffledBoard.flat().flatMap((cell) => cell.motifId ? [cell.motifId] : []).sort()).toEqual(remainingMotifs);
+    expect(round).toMatchObject({ stageNum: 1, combo: 1, maxCombo: 1 });
+    expect(mocks.arcade.recordSacheonseongClear).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shuffle action available when a restored board still has no pair after shuffling', async () => {
+    const board = createSacheonseongBoard().map((row) => row.map((cell) => ({
+      ...cell, motifId: cell.row === 0 && cell.col === 0 ? 'crane' : cell.row === 0 && cell.col === 1 ? 'plum' : null,
+    })));
+    mocks.values.set(tileRoundKey, JSON.stringify({ stageNum: 2, board, combo: 0, maxCombo: 3, statusMessage: '이전 대국' }));
+    await render(screens.SacheonseongTileScreen);
+    await press('btn-sacheonseong-shuffle');
+    expect(container.querySelector('[data-testid="sacheonseong-pair-result"]')?.textContent).toContain('이어질 짝이 없어요');
+    const round = saved(tileRoundKey);
+    expect(findFirstSacheonseongHint(round.board)).toBeNull();
+    expect(round).toMatchObject({ stageNum: 2, board, maxCombo: 3 });
+    expect(mocks.a11y.sendFocus).not.toHaveBeenCalled();
   });
 
   it('explains whether a pair has different motifs or a blocked path', async () => {
@@ -610,6 +1232,20 @@ describe('arcade screens', () => {
     expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
   });
 
+  it('opens an already settled legacy free golf round without paying it again', async () => {
+    const hole = PARK_GOLF_HOLES[0];
+    const round = {
+      holeIndex: 0, ballPos: hole.cup, strokes: 2,
+      aimAngle: 0, powerStep: 2, holedBanner: '기존 홀인 결과', lastShotNote: '홀인',
+    };
+    mocks.values.set('senior_club_golf_round_v1', JSON.stringify(round));
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.textContent).toContain('기존 홀인 결과');
+    expect(saved('senior_club_golf_round_v1')).toEqual(round);
+    expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="btn-parkgolf-replay-hole"]')).not.toBeNull();
+  });
+
   it('lets a player replay the completed golf hole without selecting a different hole', async () => {
     const hole = PARK_GOLF_HOLES[0];
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({
@@ -617,8 +1253,9 @@ describe('arcade screens', () => {
       aimAngle: 0, powerStep: 2, holedBanner: null, lastShotNote: '계속',
     }));
     await render(screens.ParkGolfArcadeScreen);
-    await press('btn-parkgolf-shoot');
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('홀컵 골인 완료! (2타)');
+    expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
+    expect(mocks.arcade.settleFreeParkGolf).not.toHaveBeenCalled();
     expect(mocks.rpg.recordStoryResult).not.toHaveBeenCalled();
     await press('btn-parkgolf-replay-hole');
     expect(saved('senior_club_golf_round_v1')).toMatchObject({
@@ -629,19 +1266,38 @@ describe('arcade screens', () => {
   it('records a winning shot only once when taps arrive before the screen updates', async () => {
     const hole = PARK_GOLF_HOLES[0];
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({
-      holeIndex: 0, ballPos: hole.cup, strokes: 2,
-      aimAngle: 0, powerStep: 2, holedBanner: null, lastShotNote: '계속',
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
     }));
     await render(screens.ParkGolfArcadeScreen);
     const button = container.querySelector<HTMLButtonElement>('[data-testid="btn-parkgolf-shoot"]')!;
     await act(async () => { button.click(); button.click(); });
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledOnce();
-    expect(mocks.rpg.recordGameWithNpc).toHaveBeenCalledOnce();
-    // 공이 이미 홀컵에 저장된 판(홀인 직후 앱 종료)은 타수를 더하지 않고 마무리합니다.
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
     expect(saved('senior_club_golf_round_v1').strokes).toBe(2);
     await press('btn-parkgolf-replay-hole');
     await press('btn-parkgolf-shoot');
     expect(saved('senior_club_golf_round_v1').strokes).toBe(1);
+    expect(container.textContent).toContain('내 최고 기록 2타');
+  });
+
+  it('restores each chosen input separately in free play and story play', async () => {
+    mocks.golf.screenReader = false;
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-mode');
+    await render(screens.AlkkagiBoardScreen);
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).toBeNull();
+    await press('alkkagi-mode-buttons');
+    await render(() => createElement<{ storyChapter?: string }>(screens.ParkGolfArcadeScreen, { storyChapter: 'chapter_1' }));
+    expect(container.querySelector('[data-testid="btn-parkgolf-shoot"]')).not.toBeNull();
+    await press('btn-parkgolf-mode');
+    await render(() => createElement<{ storyChapter?: string }>(screens.AlkkagiBoardScreen, { storyChapter: 'chapter_5' }));
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).not.toBeNull();
+    await press('alkkagi-mode-drag');
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.querySelector('[data-testid="btn-parkgolf-shoot"]')).toBeNull();
+    await render(screens.AlkkagiBoardScreen);
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).toBeNull();
   });
 
   it('keeps a story golf attempt separate, restores it and counts only confirmed distinct attempts', async () => {

@@ -4,13 +4,15 @@
  */
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, ScrollView, StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, AppState, ScrollView, StyleSheet, useWindowDimensions, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 
 import { RoundStarsView } from '@/arcade/round-stars-view';
 import { GameIcon } from '@/components/game/game-icon';
 import { PixelPanel } from '@/components/game/pixel-panel';
 import { PixelBorder, PixelPalette } from '@/components/game/pixel-theme';
 import { AppText, Screen, SeniorButton } from '@/components/ui';
+import { LineHeights } from '@/constants/theme';
+import { useAppState } from '@/hooks/use-app-state';
 import { useReduceMotion } from '@/fx/use-reduce-motion';
 import { todayKey } from '@/rpg/daily-reset';
 import { useRpg } from '@/rpg/rpg-store';
@@ -153,7 +155,9 @@ export interface PlayShellProps {
   easy: boolean;
   onToggleEasy: () => void;
   actionLabel: string;
-  actionHint: string;
+  actionHint?: string;
+  timingText?: string;
+  timingActive?: boolean;
   /** 지금은 행동 버튼을 누를 수 없음(헛발 뒤 숨 고르기 등). 이유는 actionLabel과 status 글자로도 알립니다. */
   actionDisabled?: boolean;
   onAction: () => void;
@@ -173,7 +177,7 @@ export interface PlayShellProps {
   children: (scale: number) => ReactNode;
 }
 
-function PlayHud(props: Pick<PlayShellProps, 'scoreLabel' | 'bestLabel' | 'status' | 'aside'>) {
+function PlayHud(props: Pick<PlayShellProps, 'scoreLabel' | 'bestLabel' | 'status' | 'aside' | 'timingText'>) {
   return (
     <PixelPanel decorated={false} style={styles.hud}>
       <View style={styles.hudRow}>
@@ -183,13 +187,19 @@ function PlayHud(props: Pick<PlayShellProps, 'scoreLabel' | 'bestLabel' | 'statu
         </View>
         {props.aside}
       </View>
-      <AppText variant="body" color={PixelPalette.ink} accessibilityLiveRegion="polite">{props.status}</AppText>
+      <AppText variant="body" color={PixelPalette.ink} accessibilityLiveRegion={props.timingText ? 'none' : 'polite'}>{props.status}</AppText>
     </PixelPanel>
   );
 }
 
 /** 느린 모드 스위치와, 놀이판을 누르기 어려운 분을 위한 큰 행동 버튼(72dp). */
-function PlayControls(props: Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleEasy' | 'actionLabel' | 'actionHint' | 'actionDisabled' | 'onAction' | 'outcome' | 'paused'>) {
+function PlayControls(props: Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleEasy' | 'actionLabel' | 'actionHint' | 'actionDisabled' | 'onAction' | 'outcome' | 'paused' | 'timingText'>) {
+  const { fontScale } = useWindowDimensions();
+  const { largeTextEnabled } = useAppState();
+  const keyLineHeight = LineHeights[largeTextEnabled ? 'large' : 'standard'].key;
+  // Leave room for a two-line cue at large font sizes so the board does not
+  // move when the timing text changes.
+  const timedHeight = Math.ceil(2.2 * keyLineHeight * Math.max(1, fontScale)) + 20;
   return (
     <View style={styles.controls}>
       <SeniorButton
@@ -199,20 +209,21 @@ function PlayControls(props: Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleE
         fullWidth={false}
         accessibilityRole="switch"
         accessibilityLabel="느린 모드"
-        accessibilityHint="천천히 움직이고, 누를 때를 '준비'와 '지금' 두 번의 진동과 소리로 알려 줍니다"
+        accessibilityHint="천천히 움직이고, 누를 때를 화면 글자와 '지금' 안내로 알려 드립니다"
         accessibilityState={{ checked: props.easy }}
         onPress={props.onToggleEasy}
         style={styles.easyButton}
       />
       <SeniorButton
         testID={`${props.testID}-action`}
-        label={props.actionLabel}
+        label={props.timingText ? `${props.actionLabel}\n${props.timingText}` : props.actionLabel}
+        accessibilityLabel={props.actionLabel}
         variant="accent"
         fullWidth={false}
         accessibilityHint={props.actionHint}
         disabled={props.outcome !== null || props.paused || props.actionDisabled}
         onPress={props.onAction}
-        style={styles.actionButton}
+        style={[styles.actionButton, props.timingText ? { minHeight: Math.max(72, timedHeight) } : null]}
       />
     </View>
   );
@@ -227,6 +238,11 @@ export function PlayShell(props: PlayShellProps) {
   };
   const toX = (event: GestureResponderEvent) => event.nativeEvent.locationX / scale;
   const playing = props.outcome === null && !props.paused;
+  const speakTimingCue = playing && Boolean(props.timingText) && props.timingActive === true;
+  useEffect(() => {
+    // A new timing window needs its own announcement even when the cue word repeats.
+    if (speakTimingCue) AccessibilityInfo.announceForAccessibility('지금');
+  }, [speakTimingCue]);
 
   return (
     <Screen testID={props.testID} scroll={false} contentContainerStyle={styles.screen}>
@@ -251,6 +267,12 @@ export function PlayShell(props: PlayShellProps) {
         ) : null}
       </View>
 
+      {props.timingText && playing ? (
+        <View style={styles.timingRow}>
+          <AppText variant="caption" color={PixelPalette.ink} align="center" selectable={false}
+            importantForAccessibility="no">{props.timingText}</AppText>
+        </View>
+      ) : null}
       <PlayControls {...props} />
 
       {props.outcome ? <PlayResult {...props} outcome={props.outcome} /> : null}
@@ -355,6 +377,7 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', gap: 10 },
   easyButton: { flex: 1, minHeight: 72 },
   actionButton: { flex: 1.3, minHeight: 72 },
+  timingRow: { backgroundColor: PixelPalette.hanjiShade },
   resultScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: `${PixelPalette.outline}99` },
   resultScroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   result: { gap: 12, alignItems: 'stretch' },

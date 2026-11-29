@@ -193,13 +193,21 @@ export function unsettledStonesScore(state: StonesState): number | null {
   return state.phase !== 'over' && state.score > 0 ? state.score : null;
 }
 
-/** 돌이 탑 바로 위에 오기까지 남은 시간(ms). 바람은 셈에 넣지 않습니다. 멈춰 있는 동안은 0. */
-export function msUntilOverTower(state: StonesState): number {
+function msFromOverTower(state: StonesState, direction: 1 | -1): number {
   if (state.phase !== 'aiming' || state.dwellMs > 0) return 0;
   const reach = clamp((topX(state) - STONES.width / 2) / STONES.swingRange, -1, 1);
   const first = Math.asin(reach);
-  const turn = (target: number) => (((target - state.swingRad) % TAU) + TAU) % TAU;
+  const turn = (target: number) => ((((target - state.swingRad) * direction) % TAU) + TAU) % TAU;
   return (Math.min(turn(first), turn(Math.PI - first)) / TAU) * hoverPeriodMs(state.score, state.slow);
+}
+
+/** 돌이 탑 바로 위에 오기까지 남은 시간(ms). 멈춰 있는 동안은 0. */
+export function msUntilOverTower(state: StonesState): number {
+  return msFromOverTower(state, 1);
+}
+
+export function msSinceOverTower(state: StonesState): number {
+  return msFromOverTower(state, -1);
 }
 
 /** 한 프레임 사이에 울려야 할 신호: 탑 위에 오기 조금 전 "준비", 탑 위에 멈춘 순간 "지금". */

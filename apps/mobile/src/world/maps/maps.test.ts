@@ -136,6 +136,14 @@ describe('솔숲 산길 · 오일장터', () => {
     expect(mountain.npcs.find((npc) => npc.facilityRoute === '/stones')?.facilityLabel).toBeTruthy();
   });
 
+  it('keeps the market bus arrival and jegi entrance on the existing collision map', () => {
+    const entrance = market.buildings.find((building) => building.facilityRoute === '/jegi')!.door;
+    expect(market.arrival).toEqual({ x: 4, y: 5 });
+    expect(entrance).toEqual({ x: 19, y: 17 });
+    expect(isWalkable(market, 4, 6)).toBe(true);
+    expect(reachableFromArrival(market).has('19,17')).toBe(true);
+  });
+
   it('offers walks worth taking: bridges, steps, benches, a fishing spot and dead-end secrets', () => {
     const count = (map: MapDef, symbol: string) => map.layout.join('').split(symbol).length - 1;
     expect(count(mountain, 'H')).toBeGreaterThanOrEqual(2); // 통나무 다리 두 곳
