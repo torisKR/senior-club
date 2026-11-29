@@ -7,6 +7,7 @@ import { FontWeights, Spacing } from '@/constants/theme';
 
 import type { ParkGolfMode } from './park-golf-board';
 import { PARK_GOLF_BUTTON_ANGLES } from './park-golf-physics';
+import { ArcadeInputSaveNotice } from './arcade-save-notice';
 
 const POWER_PRESETS: readonly { step: 1 | 2 | 3; label: string; desc: string }[] = [
   { step: 1, label: '1단 (톡 치기)', desc: '가까운 그린 정밀 퍼팅' },
@@ -33,6 +34,7 @@ export function useScreenReaderEnabled(): boolean | null {
 
 export interface ParkGolfControlsProps {
   mode: ParkGolfMode;
+  inputSaveFailed: boolean;
   onModeChange: (mode: ParkGolfMode) => void;
   aimAngle: number;
   powerStep: 1 | 2 | 3;
@@ -44,7 +46,7 @@ export interface ParkGolfControlsProps {
   onShoot: () => void;
 }
 
-export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAim, onPower, stack, busy, shootLabel, onShoot }: ParkGolfControlsProps) {
+export function ParkGolfControls({ mode, inputSaveFailed, onModeChange, aimAngle, powerStep, onAim, onPower, stack, busy, shootLabel, onShoot }: ParkGolfControlsProps) {
   if (mode === 'drag') {
     return (
       <>
@@ -53,6 +55,7 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
         </AppText>
         <SeniorButton testID="btn-parkgolf-mode" label="버튼으로 치기 (끌기가 어려울 때)" variant="secondary"
           disabled={busy} onPress={() => onModeChange('button')} />
+        {inputSaveFailed ? <ArcadeInputSaveNotice /> : null}
       </>
     );
   }
@@ -67,7 +70,8 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
               key={deg}
               accessibilityRole="button"
               accessibilityLabel={angleText(deg, '도')}
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: busy }}
+              disabled={busy}
               onPress={() => onAim(deg)}
               style={[styles.angleBtn, stack && styles.wideAngleBtn, selected && styles.angleBtnSelected]}>
               <AppText variant="caption" style={{ color: selected ? '#FCF9F2' : '#182620', fontFamily: FontWeights.emphasis }}>
@@ -87,7 +91,8 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
               key={item.step}
               testID={`parkgolf-power-${item.step}`}
               accessibilityRole="button"
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: busy }}
+              disabled={busy}
               onPress={() => onPower(item.step)}
               style={[styles.powerBtn, stack && styles.stackedControl, selected && styles.powerBtnSelected]}>
               <AppText variant="bodyStrong" style={{ color: selected ? '#FFFFFF' : '#182620', textAlign: 'center' }}>{item.label}</AppText>
@@ -100,6 +105,7 @@ export function ParkGolfControls({ mode, onModeChange, aimAngle, powerStep, onAi
       <SeniorButton testID="btn-parkgolf-shoot" label={shootLabel} variant="accent" disabled={busy} onPress={onShoot} />
       <SeniorButton testID="btn-parkgolf-mode" label="끌어서 치기로 바꾸기" variant="secondary"
         disabled={busy} onPress={() => onModeChange('drag')} />
+      {inputSaveFailed ? <ArcadeInputSaveNotice /> : null}
     </>
   );
 }

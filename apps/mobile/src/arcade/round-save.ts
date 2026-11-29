@@ -1,5 +1,5 @@
 import { SACHEONSEONG_MOTIFS, type AlkkagiStone, type SacheonseongCell } from './arcade-logic';
-import { MemoryRpgStorage, type RpgGuardedKeyValueStorage, type RpgKeyValueStorage } from '../rpg/rpg-storage';
+import { MemoryRpgStorage, type RpgGuardedKeyValueStorage, type RpgKeyValueStorage, type RpgSaveEntry } from '../rpg/rpg-storage';
 
 export interface GolfRound {
   holeIndex: number;
@@ -102,15 +102,16 @@ export function saveRound<T>(storage: RpgKeyValueStorage, key: string, value: T)
 }
 
 /** SQLite는 비교와 쓰기를 한 트랜잭션에서 처리합니다. 다른 저장소는 가능한 범위에서 원본을 확인합니다. */
-export function saveRoundIfUnchanged(storage: RpgKeyValueStorage, key: string, expected: string | null, raw: string): RoundSaveStatus {
+export function saveRoundIfUnchanged(storage: RpgKeyValueStorage, key: string, expected: string | null, raw: string, entries?: readonly RpgSaveEntry[]): RoundSaveStatus {
   try {
     const guarded = storage as Partial<RpgGuardedKeyValueStorage>;
     if (guarded.supportsGuardedWrites && typeof guarded.guardedWrite === 'function') {
-      const result = guarded.guardedWrite(key, expected, raw);
+      const result = guarded.guardedWrite(key, expected, raw, undefined, entries);
       if (result === 'written') return storage instanceof MemoryRpgStorage ? 'volatile' : 'saved';
       if (result === 'conflict') return 'conflict';
       if (result !== 'unavailable') return 'failed';
     }
+    if (entries?.length) return 'failed';
     const read = () => typeof guarded.readStringStrict === 'function' ? guarded.readStringStrict(key) : storage.getString(key);
     if (read() !== expected) return 'conflict';
     storage.setString(key, raw);

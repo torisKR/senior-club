@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import type { PressableProps, StyleProp, ViewStyle } from 'react-native';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
@@ -33,6 +33,7 @@ export type SeniorButtonVariant = ButtonVariant;
 
 export interface SeniorButtonProps extends Omit<PressableProps, 'children' | 'style'> {
   label: string;
+  ref?: Ref<ComponentRef<typeof Pressable>>;
   variant?: SeniorButtonVariant;
   loading?: boolean;
   fullWidth?: boolean;

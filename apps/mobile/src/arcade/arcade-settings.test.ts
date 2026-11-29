@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   saved: {} as Record<string, unknown>,
   rawOverride: null as string | null,
+  receipts: new Map<string, string>(),
   readFails: false,
   writeFails: false,
   writes: 0,
@@ -22,14 +23,16 @@ vi.mock('expo-haptics', () => ({
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) } }));
 vi.mock('@/utils/storage', () => ({ storage: {
   get: () => mocks.saved,
-  getRaw: () => {
+  getRaw: (key: string) => {
     if (mocks.readFails) throw new Error('read failed');
+    if (key.startsWith('senior_club_golf_receipt_v1_')) return mocks.receipts.get(key) ?? null;
     return mocks.rawOverride ?? JSON.stringify(mocks.saved);
   },
-  set: (_key: string, value: Record<string, unknown>) => {
+  set: (key: string, value: Record<string, unknown>) => {
     mocks.writes += 1;
     if (mocks.writeFails) throw new Error('write failed');
-    mocks.saved = value;
+    if (key.startsWith('senior_club_golf_receipt_v1_')) mocks.receipts.set(key, JSON.stringify(value));
+    else mocks.saved = value;
   },
 } }));
 vi.mock('@/billing/CosmeticBillingProvider', () => ({ useCosmeticBilling: () => ({ items: {} }) }));
@@ -43,6 +46,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mocks.saved = { soundEnabled: false, cp: 350, seals: 3 };
   mocks.rawOverride = null;
+  mocks.receipts.clear();
   mocks.readFails = false;
   mocks.writeFails = false;
   mocks.writes = 0;
@@ -171,4 +175,20 @@ describe('sound and vibration settings', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('#motion')!.click());
     expect(mocks.saved).toMatchObject({ reduceMotion: true, cp: 350, seals: 3 });
   });
+});
+
+it('recovers yesterday’s golf payment once without completing today’s mission', async () => {
+  const { ArcadeProvider, useArcade } = await import('./arcade-store');
+  const { todayKey } = await import('./arcade-logic');
+  let current: ReturnType<typeof useArcade>;
+  function Probe() { current = useArcade(); return null; }
+  await act(async () => root.render(createElement(ArcadeProvider, null, createElement(Probe))));
+  const yesterday = todayKey(new Date(Date.now() - 86_400_000));
+  await act(async () => {
+    expect(current!.settleFreeParkGolf('previous-day', -1, yesterday)).toBe(true);
+    expect(current!.settleFreeParkGolf('previous-day', -1, yesterday)).toBe(true);
+    current!.toggleHaptic();
+  });
+  expect(mocks.saved).toMatchObject({ cp: 530, seals: 4, parkGolfClears: 1, dailyMissions: { parkGolfDone: false } });
+  expect(mocks.receipts.size).toBe(1);
 });

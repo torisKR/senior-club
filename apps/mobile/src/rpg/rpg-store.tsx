@@ -37,7 +37,7 @@ import type { QuestItem, RpgCharacterStats, RpgQuest } from './rpg-types';
 import { STORY_CHAPTERS, type StoryChapter } from './story-data';
 import { completeStoryChapter, continueStoryAfterFailures, performStoryAction, recordStoryTrial, resolveLegacyStoryChoice, type StoryActionId, type StoryActionSource, type StoryGameResult, type StoryLegacyArchive, type StoryLegacyChoice } from './story-progress';
 import { migrateRpgStorySave, parseRpgSave, PREVIOUS_STORY_BACKUP_KEY, STORY_MIGRATION_BACKUP_KEY, STORY_SAVE_VERSION } from './story-migration';
-import type { RpgGuardedWriteResult, RpgGuardedKeyValueStorage, RpgSaveBackup } from './rpg-storage';
+import type { RpgGuardedWriteResult, RpgGuardedKeyValueStorage, RpgSaveBackup, RpgSaveEntry } from './rpg-storage';
 import { createLife, normalizeLife, type LifeState } from '@/world/life';
 import { accrueOfflineReward, restorePendingReward, type OfflineReward } from './offline-reward';
 import { getMap, type MapId } from '@/world/maps';
@@ -139,6 +139,7 @@ type SaveProtection = 'ready' | 'checking' | 'read_failed' | Exclude<RpgGuardedW
 
 interface RpgContextValue {
   state: RpgPersistedState;
+  settleFreeParkGolfRpg: (qualifiesForQuest: boolean, npc: NpcId, entries: readonly RpgSaveEntry[]) => boolean;
   saveProtection: SaveProtection;
   retrySaveProtection: () => void;
   resolveLegacyStory: (choice: 'keep' | 'replay') => void;
@@ -261,6 +262,25 @@ function loadRpgSave(): LoadedRpgSave {
   }
 }
 
+function progressQuest(prev: RpgPersistedState, targetType: RpgQuest['targetType']): RpgPersistedState {
+  let changed = false;
+  const quests = prev.quests.map((quest) => {
+    if (quest.targetType !== targetType || quest.completed) return quest;
+    changed = true;
+    const currentCount = quest.currentCount + 1;
+    return { ...quest, currentCount, completed: currentCount >= quest.requiredCount };
+  });
+  return changed ? { ...prev, quests } : prev;
+}
+
+function playedGameWithNpc(prev: RpgPersistedState, npcId: NpcId): RpgPersistedState {
+  return {
+    ...prev,
+    bonds: addBond(prev.bonds, npcId, BOND_REWARDS.gameTogether),
+    heartWarmth: clampWarmth(prev.heartWarmth + 3),
+  };
+}
+
 export function RpgProvider({ children }: { children: React.ReactNode }) {
   const [loaded] = useState(loadRpgSave);
   const [state, setState] = useState(loaded.state);
@@ -270,13 +290,13 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
   const [saveProtection, setSaveProtection] = useState<SaveProtection>(loaded.protection);
   const pendingOfflineReward = state.pendingOfflineReward;
 
-  const persistGuarded = useCallback((raw: string): boolean => {
+  const persistGuarded = useCallback((raw: string, entries?: readonly RpgSaveEntry[]): boolean => {
     const current = guard.current;
     if (current.readFailed) { setSaveProtection('read_failed'); return false; }
     if (!current.storage.supportsGuardedWrites) { setSaveProtection('unavailable'); return false; }
     let result: RpgGuardedWriteResult;
     try {
-      result = current.storage.guardedWrite(STORAGE_KEY, current.expectedRaw, raw, current.backup ?? undefined);
+      result = current.storage.guardedWrite(STORAGE_KEY, current.expectedRaw, raw, current.backup ?? undefined, entries);
     } catch {
       result = 'write_failed';
     }
@@ -288,13 +308,13 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, []);
 
-  const updateAndPersist = useCallback((updater: (prev: RpgPersistedState) => RpgPersistedState): boolean => {
+  const updateAndPersist = useCallback((updater: (prev: RpgPersistedState) => RpgPersistedState, entries?: readonly RpgSaveEntry[]): boolean => {
     const prev = stateRef.current;
     const current = withDailyReset(prev, todayKey());
     const updated = updater(current);
     if (updated === prev) return false;
     const next = { ...updated, lastSavedTimestampMs: Date.now() };
-    if (!persistGuarded(JSON.stringify(next))) return false;
+    if (!persistGuarded(JSON.stringify(next), entries)) return false;
     stateRef.current = next;
     positionDirty.current = false;
     setState(next);
@@ -587,31 +607,27 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     });
   }, [updateAndPersist]);
 
-  const completeQuestStep = useCallback(
-    (targetType: RpgQuest['targetType']) => {
-      updateAndPersist((prev) => {
-        let changed = false;
-        const nextQuests = prev.quests.map((q) => {
-          if (q.targetType === targetType && !q.completed) {
-            changed = true;
-            const count = q.currentCount + 1;
-            return {
-              ...q,
-              currentCount: count,
-              completed: count >= q.requiredCount,
-            };
-          }
-          return q;
-        });
-        if (!changed) return prev;
-        return {
-          ...prev,
-          quests: nextQuests,
-        };
-      });
-    },
-    [updateAndPersist],
-  );
+  const completeQuestStep = useCallback((targetType: RpgQuest['targetType']) => {
+    updateAndPersist((prev) => progressQuest(prev, targetType));
+  }, [updateAndPersist]);
+
+  const settleFreeParkGolfRpg = useCallback((qualifiesForQuest: boolean, npc: NpcId, entries: readonly RpgSaveEntry[]) => {
+    const current = guard.current;
+    // A previous guarded write can have committed before this screen got its result.
+    // Rehydrate an externally changed RPG record before applying this completion.
+    try {
+      if (current.storage.readStringStrict(STORAGE_KEY) !== current.expectedRaw) {
+        const fresh = loadRpgSave();
+        if (!fresh.storage.supportsGuardedWrites || fresh.protection !== 'checking' || fresh.migrationRaw === null) return false;
+        guard.current = { storage: fresh.storage, expectedRaw: fresh.expectedRaw, backup: fresh.backup, migrationRaw: fresh.migrationRaw, readFailed: false };
+        stateRef.current = fresh.state;
+        setState(fresh.state);
+      }
+    } catch {
+      return false;
+    }
+    return updateAndPersist((prev) => playedGameWithNpc(qualifiesForQuest ? progressQuest(prev, 'parkgolf') : prev, npc), entries);
+  }, [updateAndPersist]);
 
   const claimQuestReward = useCallback(
     (questId: string) => {
@@ -667,16 +683,9 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     return persisted && claimed;
   }, [updateAndPersist]);
 
-  const recordGameWithNpc = useCallback(
-    (npcId: NpcId) => {
-      updateAndPersist((prev) => ({
-        ...prev,
-        bonds: addBond(prev.bonds, npcId, BOND_REWARDS.gameTogether),
-        heartWarmth: clampWarmth(prev.heartWarmth + 3),
-      }));
-    },
-    [updateAndPersist],
-  );
+  const recordGameWithNpc = useCallback((npcId: NpcId) => {
+    updateAndPersist((prev) => playedGameWithNpc(prev, npcId));
+  }, [updateAndPersist]);
 
   const advanceOnboarding = useCallback(
     (event: OnboardingEvent) => {
@@ -772,6 +781,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
       stopCompanion,
       claimDailyWalk,
       recordGameWithNpc,
+      settleFreeParkGolfRpg,
       applyLife,
     }),
     [
@@ -806,6 +816,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
       stopCompanion,
       claimDailyWalk,
       recordGameWithNpc,
+      settleFreeParkGolfRpg,
       applyLife,
     ],
   );
