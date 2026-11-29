@@ -12,11 +12,23 @@ import { buttonShot, rollParkGolfShot, shotFromDrag } from './park-golf-physics'
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
   let nextAttempt = 0;
+  type Entry = { key: string; expected: string | null; value: string };
+  const writeEntries = (entries: readonly Entry[]) => {
+    if (entries.some(({ key, expected }) => (values.get(key) ?? null) !== expected)) return false;
+    entries.forEach(({ key, value }) => values.set(key, value));
+    return true;
+  };
   const storage = {
+    supportsGuardedWrites: true,
+    guardedWrite: (key: string, expected: string | null, value: string, _backup: unknown, entries: readonly Entry[] = []) => {
+      if (!entries.length) return 'unavailable';
+      return writeEntries([{ key, expected, value }, ...entries]) ? 'written' : 'conflict';
+    },
     getString: (key: string) => values.get(key) ?? null,
     setString: (key: string, value: string) => { values.set(key, value); },
   };
   const rpg = {
+    settleFreeParkGolfRpg: vi.fn((_quest: boolean, _npc: string, entries: readonly Entry[]) => writeEntries(entries)),
     completeQuestStep: vi.fn(), recordGameWithNpc: vi.fn(), recordStoryResult: vi.fn(), advanceOnboarding: vi.fn(),
   };
   const arcade = {
@@ -25,6 +37,7 @@ const mocks = vi.hoisted(() => {
     saveWriteFailed: false,
     retrySave: vi.fn(),
     appearance: { putter: 'persimmon', stone: 'black', tile: 'ivory_wood' },
+    settleFreeParkGolf: vi.fn((_id: string, _delta: number) => true),
     recordParkGolfClear: vi.fn(), recordAlkkagiWin: vi.fn(), recordSacheonseongClear: vi.fn(), triggerHaptic: vi.fn(),
   };
   const textLayout = { width: 393, fontScale: 1, scale: 3, large: false };
@@ -33,7 +46,7 @@ const mocks = vi.hoisted(() => {
     finish: null as null | ((result: { finished: boolean }) => void),
   };
   // 알까기: TalkBack 여부(조작 방법 기본값)와 바둑판 끌기 제스처
-  const a11y = { screenReader: true };
+  const a11y = { screenReader: true, sendFocus: vi.fn() };
   const gesture = { handlers: null as null | {
     onStartShouldSetPanResponder: (event: { nativeEvent: { locationX: number; locationY: number } }) => boolean;
     onPanResponderGrant: (event: { nativeEvent: { locationX: number; locationY: number } }) => void;
@@ -68,6 +81,7 @@ vi.mock('react-native', () => ({
   } },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
+    sendAccessibilityEvent: mocks.a11y.sendFocus,
     isScreenReaderEnabled: () => Promise.resolve(mocks.golf.screenReader && mocks.a11y.screenReader),
   },
   View: ({ children, testID, style, onLayout }: { children?: ReactNode; testID?: string; style?: unknown; onLayout?: typeof mocks.animation.layout }) => {
@@ -75,12 +89,12 @@ vi.mock('react-native', () => ({
     return createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(style) }, children);
   },
   ScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
-  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, style }: {
-    children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
+  Pressable: ({ children, testID, onPress, accessibilityLabel, accessibilityState, style, ref }: {
+    ref?: React.Ref<HTMLButtonElement>; children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
     accessibilityState?: { selected?: boolean }; style?: unknown;
   }) => createElement('button', {
     'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
-    'aria-pressed': accessibilityState?.selected, onClick: onPress,
+    'aria-pressed': accessibilityState?.selected, onClick: onPress, ref,
   }, children),
 }));
 vi.mock('expo-image', () => ({ Image: () => null }));
@@ -96,6 +110,7 @@ vi.mock('@/components/ui', () => ({
   }) => createElement('button', { 'data-testid': testID, 'data-has-icon': Boolean(leftAccessory), onClick: onPress }, label),
 }));
 vi.mock('@/constants/theme', () => ({
+  LineHeights: { large: { caption: 27 }, standard: { caption: 23 } },
   FontWeights: { strong: 'bold', emphasis: 'bold' }, Layout: { screenPadding: 16 },
   Radius: { sm: 4, md: 8, lg: 12, pill: 999 }, Spacing: { xs: 4, sm: 8, md: 16, xxxl: 48 },
 }));
@@ -122,6 +137,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('require', () => 1);
   mocks.values.clear();
+  localStorage.clear();
   mocks.animation.reduceMotion = true;
   mocks.animation.values = [];
   mocks.animation.layout = null;
@@ -339,7 +355,8 @@ describe('arcade screens', () => {
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({ ...round, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 } }));
     await render(screens.ParkGolfArcadeScreen);
     await press('btn-parkgolf-shoot');
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledWith(2 - hole.par);
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledWith(expect.any(String), 2 - hole.par, expect.any(String));
+    expect(container.textContent).toContain('첫 기록 2타');
     expect(saved('senior_club_golf_round_v1')).toMatchObject({ strokes: 2, ballPos: { x: hole.cup.x, y: hole.cup.y } });
 
     // 파+7타째를 놓치면 끝없이 이어지지 않고 처음 자리에서 다시 시작합니다(보상 없음).
@@ -546,6 +563,18 @@ describe('arcade screens', () => {
     expect(saved('senior_club_tile_round_v1').board[0][0].motifId).toBeNull();
   });
 
+  it('focuses the next surviving tile once and gives it the visible pair result', async () => {
+    await render(screens.SacheonseongTileScreen);
+    await press('sacheonseong-tile-0-0');
+    await press('sacheonseong-tile-0-1');
+    const following = container.querySelector('[data-testid="sacheonseong-tile-0-2"]');
+    expect(following?.getAttribute('aria-label')).toContain('짝을 맞췄어요');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 75)); });
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(following, 'focus');
+    await press('sacheonseong-tile-0-2');
+    expect(following?.getAttribute('aria-label')).not.toContain('짝을 맞췄어요');
+  });
+
   it('starts and saves a new varied stage after a completed round', async () => {
     const empty = createSacheonseongBoard().map((row) => row.map((cell) => ({ ...cell, motifId: null })));
     mocks.values.set('senior_club_tile_round_v1', JSON.stringify({
@@ -633,6 +662,20 @@ describe('arcade screens', () => {
     expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
   });
 
+  it('opens an already settled legacy free golf round without paying it again', async () => {
+    const hole = PARK_GOLF_HOLES[0];
+    const round = {
+      holeIndex: 0, ballPos: hole.cup, strokes: 2,
+      aimAngle: 0, powerStep: 2, holedBanner: '기존 홀인 결과', lastShotNote: '홀인',
+    };
+    mocks.values.set('senior_club_golf_round_v1', JSON.stringify(round));
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.textContent).toContain('기존 홀인 결과');
+    expect(saved('senior_club_golf_round_v1')).toEqual(round);
+    expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="btn-parkgolf-replay-hole"]')).not.toBeNull();
+  });
+
   it('lets a player replay the completed golf hole without selecting a different hole', async () => {
     const hole = PARK_GOLF_HOLES[0];
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({
@@ -640,8 +683,9 @@ describe('arcade screens', () => {
       aimAngle: 0, powerStep: 2, holedBanner: null, lastShotNote: '계속',
     }));
     await render(screens.ParkGolfArcadeScreen);
-    await press('btn-parkgolf-shoot');
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('홀컵 골인 완료! (2타)');
+    expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
+    expect(mocks.arcade.settleFreeParkGolf).not.toHaveBeenCalled();
     expect(mocks.rpg.recordStoryResult).not.toHaveBeenCalled();
     await press('btn-parkgolf-replay-hole');
     expect(saved('senior_club_golf_round_v1')).toMatchObject({
@@ -652,19 +696,38 @@ describe('arcade screens', () => {
   it('records a winning shot only once when taps arrive before the screen updates', async () => {
     const hole = PARK_GOLF_HOLES[0];
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify({
-      holeIndex: 0, ballPos: hole.cup, strokes: 2,
-      aimAngle: 0, powerStep: 2, holedBanner: null, lastShotNote: '계속',
+      holeIndex: 0, ballPos: { x: hole.cup.x + 3, y: hole.cup.y + 12 }, strokes: 1,
+      aimAngle: 0, powerStep: 1, holedBanner: null, lastShotNote: '계속',
     }));
     await render(screens.ParkGolfArcadeScreen);
     const button = container.querySelector<HTMLButtonElement>('[data-testid="btn-parkgolf-shoot"]')!;
     await act(async () => { button.click(); button.click(); });
-    expect(mocks.arcade.recordParkGolfClear).toHaveBeenCalledOnce();
-    expect(mocks.rpg.recordGameWithNpc).toHaveBeenCalledOnce();
-    // 공이 이미 홀컵에 저장된 판(홀인 직후 앱 종료)은 타수를 더하지 않고 마무리합니다.
+    expect(mocks.arcade.settleFreeParkGolf).toHaveBeenCalledOnce();
+    expect(mocks.rpg.settleFreeParkGolfRpg).toHaveBeenCalledOnce();
     expect(saved('senior_club_golf_round_v1').strokes).toBe(2);
     await press('btn-parkgolf-replay-hole');
     await press('btn-parkgolf-shoot');
     expect(saved('senior_club_golf_round_v1').strokes).toBe(1);
+    expect(container.textContent).toContain('내 최고 기록 2타');
+  });
+
+  it('restores each chosen input separately in free play and story play', async () => {
+    mocks.golf.screenReader = false;
+    await render(screens.ParkGolfArcadeScreen);
+    await press('btn-parkgolf-mode');
+    await render(screens.AlkkagiBoardScreen);
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).toBeNull();
+    await press('alkkagi-mode-buttons');
+    await render(() => createElement<{ storyChapter?: string }>(screens.ParkGolfArcadeScreen, { storyChapter: 'chapter_1' }));
+    expect(container.querySelector('[data-testid="btn-parkgolf-shoot"]')).not.toBeNull();
+    await press('btn-parkgolf-mode');
+    await render(() => createElement<{ storyChapter?: string }>(screens.AlkkagiBoardScreen, { storyChapter: 'chapter_5' }));
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).not.toBeNull();
+    await press('alkkagi-mode-drag');
+    await render(screens.ParkGolfArcadeScreen);
+    expect(container.querySelector('[data-testid="btn-parkgolf-shoot"]')).toBeNull();
+    await render(screens.AlkkagiBoardScreen);
+    expect(container.querySelector('[data-testid="btn-alkkagi-flick"]')).toBeNull();
   });
 
   it('keeps a story golf attempt separate, restores it and counts only confirmed distinct attempts', async () => {

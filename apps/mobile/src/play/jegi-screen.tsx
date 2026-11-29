@@ -8,8 +8,10 @@ import { useArcade } from '@/arcade/arcade-store';
 import { playSfx } from '@/audio/sound-manager';
 import { PixelPalette } from '@/components/game/pixel-theme';
 import { useReduceMotion } from '@/fx/use-reduce-motion';
+import { useWorldActive } from '@/world/use-world-active';
 
 import { JEGI, createJegi, jegiCue, kickJegi, moveFoot, stepJegi, unsettledJegiScore, type JegiGrade, type JegiState } from './jegi-logic';
+import { jegiTiming, timingLabel, type PlayTiming } from './timing-display';
 import { PlayFlash, PlayShell, useBackgroundPause, useEasyMode, useSettleOnLeave, useFrameLoop, usePlayRecords, type PlayOutcome } from './play-shell';
 
 const BACKGROUND = require('../../assets/game/rpg/pixel/play/jegi_bg.png');
@@ -35,14 +37,15 @@ interface JegiView {
   /** 헛발 뒤 숨 고르는 중(아직 다시 찰 수 없음) */
   resting: boolean;
   mastered: boolean;
+  timing: PlayTiming;
 }
 
 const toView = (state: JegiState): JegiView => ({
   phase: state.phase, count: state.count, grade: state.lastGrade, kickSeq: state.kickSeq, whiffSeq: state.whiffSeq, footX: state.footX,
-  resting: state.cooldownMs > 0, mastered: state.mastered,
+  resting: state.cooldownMs > 0, mastered: state.mastered, timing: jegiTiming(state),
 });
 const sameView = (a: JegiView, b: JegiView) =>
-  a.phase === b.phase && a.count === b.count && a.kickSeq === b.kickSeq && a.whiffSeq === b.whiffSeq && a.resting === b.resting;
+  a.phase === b.phase && a.count === b.count && a.kickSeq === b.kickSeq && a.whiffSeq === b.whiffSeq && a.resting === b.resting && a.timing === b.timing;
 const newSeed = () => Date.now() >>> 0;
 
 function statusText(view: JegiView, missed: boolean, easy: boolean): string {
@@ -79,9 +82,9 @@ function moveSprites(motion: JegiMotion, next: JegiState, reduceMotion: boolean)
 }
 
 /** 찬 순간: 발이 살짝 들리고, 다섯 번마다 낭독기에 횟수를 알립니다. */
-function kickFeedback(motion: JegiMotion, count: number, reduceMotion: boolean) {
+function kickFeedback(motion: JegiMotion, count: number, reduceMotion: boolean, easy: boolean) {
   if (!reduceMotion) motion.footLift.set(withSequence(withTiming(FOOT_LIFT, { duration: FOOT_LIFT_MS }), withTiming(0, { duration: FOOT_LIFT_MS })));
-  if (count % ANNOUNCE_EVERY === 0) AccessibilityInfo.announceForAccessibility(`${count}번`);
+  if (!easy && count % ANNOUNCE_EVERY === 0) AccessibilityInfo.announceForAccessibility(`${count}번`);
 }
 
 /** 놀이 상태를 쥐고, 한 걸음마다 그림 값·효과음·진동·결과를 맞춥니다. */
@@ -110,7 +113,7 @@ function useJegiGame(easy: boolean, reduceMotion: boolean) {
     if (kicked) {
       playSfx('putt', arcade.soundEnabled);
       triggerHaptic(next.lastGrade === 'perfect' ? 'medium' : 'light');
-      kickFeedback(motion, next.count, reduceMotion);
+      kickFeedback(motion, next.count, reduceMotion, easy);
     }
     if (kicked || whiffed || next.phase === 'ready') setMissed(whiffed);
     if (next.phase === 'over' && previous.phase !== 'over') setOutcome(finish(next.count));
@@ -119,14 +122,16 @@ function useJegiGame(easy: boolean, reduceMotion: boolean) {
     setView((current) => (sameView(current, nextView) ? current : nextView));
   };
 
+  const active = useWorldActive();
   const [paused, resume] = useBackgroundPause(view.phase === 'playing');
-  useFrameLoop(view.phase === 'playing' && !paused, (dtMs) => {
+  useFrameLoop(active && view.phase === 'playing' && !paused, (dtMs) => {
     const previous = game.current;
     const next = stepJegi(previous, dtMs);
     // 느린 모드: 판정 창이 열리기 조금 전 "준비", 열리는 순간 "지금"을 진동과 소리로 알립니다.
     const cue = easy ? jegiCue(previous, next) : null;
     if (cue) triggerHaptic(cue === 'now' ? 'medium' : 'light');
     if (cue) playSfx(cue === 'now' ? 'tileMatch' : 'stoneClack', arcade.soundEnabled);
+    if (jegiTiming(next) === 'now' && jegiTiming(previous) !== 'now') AccessibilityInfo.announceForAccessibility('지금');
     sync(next);
   });
 
@@ -149,9 +154,12 @@ export function JegiScreen() {
       status={statusText(view, missed, easy)}
       easy={easy}
       onToggleEasy={toggleEasy}
-      actionLabel={view.phase === 'ready' ? '제기 띄우기' : view.resting ? '숨 고르는 중' : '차기'}
+      actionLabel={view.phase === 'ready' ? '제기 띄우기' : '차기'}
+      timingText={easy && view.phase !== 'over' ? view.phase === 'playing'
+        ? view.resting ? '숨 고르는 중' : timingLabel(view.timing, '지금 차세요')
+        : '제기를 띄워 시작하세요' : undefined}
       actionDisabled={view.resting}
-      actionHint={easy ? "발이 제기 밑을 따라갑니다. '준비' 신호 다음 '지금' 신호가 울리면 누르세요" : '발이 있는 자리에서 찹니다. 놀이판을 누르면 누른 자리로 발이 옮겨 갑니다'}
+      actionHint={easy ? view.phase === 'ready' ? "발이 제기 밑을 따라갑니다. '지금'이 들리거나 보이면 차세요." : undefined : '발이 있는 자리에서 찹니다. 놀이판을 누르면 누른 자리로 발이 옮겨 갑니다'}
       onAction={() => act(kickJegi)}
       onFieldPress={(touchX) => act((state) => kickJegi(moveFoot(state, touchX)))}
       onFieldMove={(touchX) => act((state) => moveFoot(state, touchX))}

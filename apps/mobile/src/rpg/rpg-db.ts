@@ -14,7 +14,7 @@ import { Platform } from 'react-native';
 import { storage as legacyStorage } from '@/utils/storage';
 
 import { parseLegacyRpgSave } from './migrate';
-import { MemoryRpgStorage, type RpgGuardedWriteResult, type RpgGuardedKeyValueStorage, type RpgSaveBackup } from './rpg-storage';
+import { MemoryRpgStorage, type RpgGuardedWriteResult, type RpgGuardedKeyValueStorage, type RpgSaveBackup, type RpgSaveEntry } from './rpg-storage';
 
 export const RPG_DB_NAME = 'senior_club_rpg.db';
 export const RPG_STORAGE_KEY = 'senior_club_rpg_state_v1';
@@ -141,11 +141,11 @@ export class SqliteRpgStorage implements RpgGuardedKeyValueStorage {
     }
   }
 
-  guardedWrite(key: string, expected: string | null, value: string, backup?: RpgSaveBackup): RpgGuardedWriteResult {
+  guardedWrite(key: string, expected: string | null, value: string, backup?: RpgSaveBackup, entries: readonly RpgSaveEntry[] = []): RpgGuardedWriteResult {
     let result: RpgGuardedWriteResult = 'write_failed';
     try {
       this.db.withTransactionSync(() => {
-        if (this.readStringStrict(key) !== expected) {
+        if (this.readStringStrict(key) !== expected || entries.some((entry) => this.readStringStrict(entry.key) !== entry.expected)) {
           result = 'conflict';
           return;
         }
@@ -164,7 +164,10 @@ export class SqliteRpgStorage implements RpgGuardedKeyValueStorage {
         }
         result = 'write_failed';
         writeString(this.db, key, value);
-        if (this.readStringStrict(key) !== value) throw new Error('save read-back mismatch');
+        for (const entry of entries) writeString(this.db, entry.key, entry.value);
+        if (this.readStringStrict(key) !== value || entries.some((entry) => this.readStringStrict(entry.key) !== entry.value)) {
+          throw new Error('save read-back mismatch');
+        }
         result = 'written';
       });
       return result;
@@ -209,8 +212,8 @@ export class LocalStorageRpgStorage implements RpgGuardedKeyValueStorage {
 
   // Keep the legacy key untouched. The fallback writes a separate active copy,
   // so even a cross-tab race cannot overwrite the old key before backup.
-  guardedWrite(key: string, expected: string | null, value: string, backup?: RpgSaveBackup): RpgGuardedWriteResult {
-    if (key !== RPG_STORAGE_KEY) return 'unavailable';
+  guardedWrite(key: string, expected: string | null, value: string, backup?: RpgSaveBackup, entries: readonly RpgSaveEntry[] = []): RpgGuardedWriteResult {
+    if (key !== RPG_STORAGE_KEY || entries.length > 0) return 'unavailable';
     try {
       if (this.readStringStrict(key) !== expected) return 'conflict';
       if (backup) {

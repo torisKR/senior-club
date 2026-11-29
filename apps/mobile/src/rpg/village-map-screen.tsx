@@ -22,6 +22,7 @@ import { useSharedValue } from 'react-native-reanimated';
 
 import { BusSheet } from '@/world/hud/bus-sheet';
 import { Minimap } from '@/world/hud/minimap';
+import { walkingDirection, walkingRoute } from '@/world/hud/walking-route';
 import { getMap, MAP_IDS, regionName, type MapId } from '@/world/maps';
 import { VirtualJoystick } from '@/world/virtual-joystick';
 import { WorldView } from '@/world/world-view';
@@ -108,6 +109,7 @@ export function VillageMapScreen() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionChoiceAt, setActionChoiceAt] = useState<string | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
+  const [jegiGuiding, setJegiGuiding] = useState(false);
   const [busOpen, setBusOpen] = useState(false);
   const [storyModalOpen, setStoryModalOpen] = useState(false);
   const [episodeId, setEpisodeId] = useState<string | null>(null);
@@ -193,6 +195,29 @@ export function VillageMapScreen() {
   const joyY = useSharedValue(0);
   const joystickMoving = useRef(false);
   const map = getMap(state.mapId);
+  const jegiEntrance = map.id === 'market' ? map.buildings.find((building) => building.facilityRoute === '/jegi')?.door : undefined;
+  const jegiRoute = useMemo(() => jegiGuiding && jegiEntrance
+    ? walkingRoute(map, state.playerPos, jegiEntrance)
+    : null, [jegiGuiding, jegiEntrance, map, state.playerPos]);
+  const lastTurn = useRef('');
+  const nextDirection = jegiRoute?.[1] && `${jegiRoute[1].x - jegiRoute[0].x},${jegiRoute[1].y - jegiRoute[0].y}`;
+  useEffect(() => {
+    if (!nextDirection) { lastTurn.current = ''; return; }
+    if (!minimapOpen && lastTurn.current !== nextDirection && jegiRoute) {
+      lastTurn.current = nextDirection;
+      AccessibilityInfo.announceForAccessibility(walkingDirection(jegiRoute));
+    }
+  }, [jegiRoute, minimapOpen, nextDirection]);
+  useEffect(() => {
+    if (jegiGuiding && (!jegiEntrance || jegiRoute?.length === 1)) {
+      const frame = requestAnimationFrame(() => {
+        setJegiGuiding(false);
+        if (jegiEntrance) setActionNotice('제기차기 좌판 입구에 도착했어요.');
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [jegiGuiding, jegiEntrance, jegiRoute]);
+
   const handleVector = (x: number, y: number) => {
     const moving = x !== 0 || y !== 0;
     if (moving && !joystickMoving.current) {
@@ -606,6 +631,11 @@ export function VillageMapScreen() {
             {regionName(state.mapId, state.playerPos.x, state.playerPos.y)}{compactLocation ? '' : ` · ${currentTile.name ?? '길'}`}
           </AppText>
         </View>
+        {jegiRoute ? (
+          <View style={hud.locationPill}>
+            <AppText variant="caption" style={hud.locationText}>제기차기 좌판 · {walkingDirection(jegiRoute)}</AppText>
+          </View>
+        ) : null}
         {companionId ? (
           <View style={hud.locationPill}>
             <AppText variant="caption" style={hud.locationText}>{NPC_DISPLAY[companionId].name}와 산책 중</AppText>
@@ -723,7 +753,8 @@ export function VillageMapScreen() {
         </View>
       </View>
 
-      <Minimap map={map} player={state.playerPos} visible={minimapOpen} companionId={companionId} reduceMotion={reduceMotion} onClose={() => setMinimapOpen(false)} />
+      <Minimap map={map} player={state.playerPos} visible={minimapOpen} companionId={companionId} reduceMotion={reduceMotion}
+        jegiRoute={jegiRoute} onToggleJegiRoute={() => setJegiGuiding((active) => !active)} onClose={() => setMinimapOpen(false)} />
       <BusSheet from={state.mapId} visible={busOpen} reduceMotion={reduceMotion} hasCompanion={Boolean(companionId)} onClose={() => setBusOpen(false)} onTravel={handleTravel} />
 
       {/* 가방·메뉴 바텀시트 */}

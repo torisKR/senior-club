@@ -9,12 +9,15 @@ import { playSfx } from '@/audio/sound-manager';
 import { PixelPalette } from '@/components/game/pixel-theme';
 import { AppText } from '@/components/ui';
 import { useReduceMotion } from '@/fx/use-reduce-motion';
+import { useWorldActive } from '@/world/use-world-active';
 
 import { FIELD, PlayFlash, PlayShell, useBackgroundPause, useEasyMode, useSettleOnLeave, useFrameLoop, usePlayRecords, type PlayOutcome } from './play-shell';
 import {
   STONES, STONE_SHAPES, createStones, dropStone, hoverX, isWindyFloor, stepStones, stonesCue, towerHeight, unsettledStonesScore,
   type PlacedStone, type StoneKind, type StonesState,
 } from './stones-logic';
+
+import { stonesTiming, timingLabel } from './timing-display';
 
 const BACKGROUND = require('../../assets/game/rpg/pixel/play/stones_bg.png');
 const SPRITES: Record<StoneKind, number> = {
@@ -30,9 +33,9 @@ const ART = { spriteHeight: 24, bodyBottom: 23, ground: 206, cameraStart: 118, m
 const LEAN_WARNING = 0.7;
 const CAMERA_MS = 300;
 
-type TowerView = Pick<StonesState, 'mastered' | 'phase' | 'tower' | 'current' | 'next' | 'score' | 'lastGrade' | 'landSeq' | 'lean' | 'collapse'>;
-const toView = (state: StonesState): TowerView => state;
-const sameView = (a: TowerView, b: TowerView) => a.phase === b.phase && a.tower === b.tower && a.landSeq === b.landSeq;
+type TowerView = Pick<StonesState, 'mastered' | 'phase' | 'tower' | 'current' | 'next' | 'score' | 'lastGrade' | 'landSeq' | 'lean' | 'collapse'> & { timing: ReturnType<typeof stonesTiming> };
+const toView = (state: StonesState): TowerView => ({ ...state, timing: stonesTiming(state) });
+const sameView = (a: TowerView, b: TowerView) => a.phase === b.phase && a.tower === b.tower && a.landSeq === b.landSeq && a.timing === b.timing;
 const newSeed = () => Date.now() >>> 0;
 const topX = ({ tower }: Pick<StonesState, 'tower'>) => tower[tower.length - 1].x;
 const cameraFor = (tower: readonly PlacedStone[]) => Math.max(0, towerHeight(tower) - ART.cameraStart);
@@ -89,6 +92,7 @@ function useStonesGame(easy: boolean, reduceMotion: boolean) {
   const game = useRef(initial);
   const motion = useStonesMotion(initial);
   const [view, setView] = useState(() => toView(initial));
+  const [started, setStarted] = useState(false);
   const [outcome, setOutcome] = useState<PlayOutcome | null>(null);
 
   useEffect(() => {
@@ -107,7 +111,7 @@ function useStonesGame(easy: boolean, reduceMotion: boolean) {
     if (next.tower.length > previous.tower.length) {
       playSfx(next.lastGrade === 'perfect' && next.phase === 'aiming' ? 'tileMatch' : 'stoneClack', arcade.soundEnabled);
       triggerHaptic(next.phase === 'collapsing' ? 'medium' : 'light');
-      if (next.phase === 'aiming') AccessibilityInfo.announceForAccessibility(`${next.score}층. 다음은 ${STONE_SHAPES[next.current].name}`);
+      if (next.phase === 'aiming' && !easy) AccessibilityInfo.announceForAccessibility(`${next.score}층. 다음은 ${STONE_SHAPES[next.current].name}`);
     }
     if (next.phase === 'over' && previous.phase !== 'over') setOutcome(finish(next.score));
     if (next.phase === 'aiming' && previous.phase === 'over') setOutcome(null);
@@ -115,27 +119,36 @@ function useStonesGame(easy: boolean, reduceMotion: boolean) {
     setView((current) => (sameView(current, nextView) ? current : nextView));
   };
 
+  const active = useWorldActive();
   const [paused, resume] = useBackgroundPause(view.phase !== 'over');
-  useFrameLoop(view.phase !== 'over' && !paused, (dtMs) => {
+  useFrameLoop(active && (started || !easy) && view.phase !== 'over' && !paused, (dtMs) => {
     const previous = game.current;
     const next = stepStones(previous, dtMs);
     // 느린 모드: 돌이 탑 위에 오기 조금 전 "준비", 탑 위에 멈춘 순간 "지금"을 진동과 소리로 알립니다.
     const cue = easy ? stonesCue(previous, next) : null;
     if (cue) triggerHaptic(cue === 'now' ? 'medium' : 'light');
     if (cue) playSfx(cue === 'now' ? 'tileMatch' : 'putt', arcade.soundEnabled);
+    if (cue === 'now') AccessibilityInfo.announceForAccessibility('지금');
     sync(next);
   });
 
   useSettleOnLeave(() => unsettledStonesScore(game.current), finish);
-  const drop = () => sync(dropStone(game.current));
-  const retry = () => sync(createStones(newSeed(), { slow: easy }));
-  return { view, outcome, best, motion, drop, retry, paused, resume };
+  const waiting = easy && !started;
+  const drop = () => {
+    setStarted(true);
+    if (!waiting) sync(dropStone(game.current));
+  };
+  const retry = () => {
+    setStarted(false);
+    sync(createStones(newSeed(), { slow: easy }));
+  };
+  return { view, outcome, best, motion, drop, retry, paused, resume, waiting };
 }
 
 export function StonesScreen() {
   const reduceMotion = useReduceMotion() !== false;
   const [easy, toggleEasy] = useEasyMode();
-  const { view, outcome, best, motion, drop, retry, paused, resume } = useStonesGame(easy, reduceMotion);
+  const { view, outcome, best, motion, drop, retry, paused, resume, waiting } = useStonesGame(easy, reduceMotion);
 
   return (
     <PlayShell
@@ -146,8 +159,9 @@ export function StonesScreen() {
       aside={<NextStone kind={view.next} />}
       easy={easy}
       onToggleEasy={toggleEasy}
-      actionLabel="놓기"
-      actionHint={easy ? "돌이 탑 위에 잠시 멈춥니다. '준비' 신호 다음 '지금' 신호가 울리면 누르세요" : '좌우로 오가는 돌을 지금 자리에서 떨어뜨립니다'}
+      actionLabel={waiting ? '쌓기 시작' : '놓기'}
+      timingText={easy ? waiting ? '준비되면 시작하세요' : timingLabel(view.timing, '지금 놓으세요') : undefined}
+      actionHint={easy ? waiting ? "돌이 탑 위에 잠시 멈춥니다. '지금'이 들리거나 보이면 놓으세요." : undefined : '좌우로 오가는 돌을 지금 자리에서 떨어뜨립니다'}
       onAction={drop}
       onFieldPress={drop}
       paused={paused}

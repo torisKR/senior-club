@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { ComponentRef, PropsWithChildren, Ref } from 'react';
 import type { ScrollViewProps, StyleProp, ViewStyle } from 'react-native';
 import { useSegments } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -17,6 +17,7 @@ export interface ScreenProps extends PropsWithChildren {
   contentContainerStyle?: StyleProp<ViewStyle>;
   scrollViewProps?: Omit<ScrollViewProps, 'children' | 'contentContainerStyle' | 'style'>;
   testID?: string;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }
 
 export function Screen({
@@ -27,6 +28,7 @@ export function Screen({
   style,
   contentContainerStyle,
   scrollViewProps,
+  scrollRef,
   testID,
 }: ScreenProps) {
   const theme = useTheme();
@@ -69,6 +71,7 @@ export function Screen({
       style={[{ flex: 1, backgroundColor: background }, style, { paddingTop: insets.top, overflow: 'hidden' }]}>
       {/* Keep system space outside the viewport; content padding scrolls away. */}
       <ScrollView
+        ref={scrollRef}
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}

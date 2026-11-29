@@ -1,11 +1,11 @@
 import { Image, type ImageProps } from 'expo-image';
 import { randomUUID } from 'expo-crypto';
 import React, { useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { PixelRadius } from '@/components/game/pixel-theme';
 import { AppText, Card, Screen, SeniorButton } from '@/components/ui';
-import { FontWeights, Layout, Radius, Spacing } from '@/constants/theme';
+import { FontWeights, Layout, LineHeights, Radius, Spacing } from '@/constants/theme';
 import { useAppState } from '@/hooks/use-app-state';
 
 import { playSfx } from '@/audio/sound-manager';
@@ -35,6 +35,8 @@ import { TILE_GAP, TILE_HEIGHT, TILE_PATH_GUTTER, TILE_WIDTH, sacheonseongPathSe
 import { PixelFx } from '@/fx/pixel-fx';
 import { useReduceMotion } from '@/fx/use-reduce-motion';
 import { getStoryTrial, StoryTrialNotice } from './story-trial';
+import { useWorldActive } from '@/world/use-world-active';
+import { useScreenReaderEnabled } from './park-golf-controls';
 import { BGM_CLUB_LOUNGE } from '@/audio/bgm';
 
 const TILE_SET_IMAGE = require('../../assets/game/rpg/pixel/arcade/sacheonseong_tile_set.png');
@@ -43,6 +45,11 @@ const MAGNIFIER_ICON = require('../../assets/game/rpg/ui/ui_icon_magnifier_01.pn
 const SHUFFLE_ICON = require('../../assets/game/rpg/ui/ui_icon_shuffle_pixel.png');
 const SHUFFLE_GRID_SIZE = 16;
 const ROUND_KEY = 'senior_club_tile_round_v1';
+const TILE_HELP = '같은 문양의 패를 두 장 고르세요.';
+const NO_PAIRS = '이어질 짝이 없어요. 패 다시 섞기를 눌러 주세요.';
+const tileKey = (row: number, col: number) => `${row}-${col}`;
+type FocusRequest = { key: string; column?: number; summary: string };
+type FocusNode = React.ComponentRef<typeof View>;
 
 const TILE_IMAGES: Record<string, NonNullable<ImageProps['source']>> = {
   crane: require('../../assets/game/rpg/pixel/tileset/tile_crane.png'),
@@ -59,6 +66,26 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const { width, fontScale, scale } = useWindowDimensions();
   const { largeTextEnabled } = useAppState();
   const reduceMotion = useReduceMotion();
+  const screenReader = useScreenReaderEnabled();
+  const screenActive = useWorldActive();
+  const screenScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollY = useRef(0);
+  const scrollHeight = useRef(0);
+  const horizontalX = useRef(0);
+  const targetNodes = useRef(new Map<string, FocusNode>());
+  const pendingFocus = useRef<FocusRequest | null>(null);
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const [pairResult, setPairResult] = useState<string | null>(null);
+  const [hintDetails, setHintDetails] = useState<string | null>(null);
+  const cancelFocus = () => {
+    pendingFocus.current = null;
+    setFocusRequest(null);
+    setHintDetails(null);
+  };
+  const registerTarget = (key: string, node: FocusNode | null) => {
+    if (node) targetNodes.current.set(key, node);
+    else targetNodes.current.delete(key);
+  };
   const stackControls = width < 360 || fontScale >= 1.3 || largeTextEnabled;
   const { recordSacheonseongClear, triggerHaptic, state, appearance } = useArcade();
   const { completeQuestStep, recordGameWithNpc, recordStoryResult } = useRpg();
@@ -94,7 +121,59 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     [board],
   );
 
+  const noPairs = useMemo(() => remainingCount > 0 && !findFirstSacheonseongHint(board), [board, remainingCount]);
+  const selectedMotifId = selectedCell ? board[selectedCell.row][selectedCell.col].motifId : null;
+  const selectedMotif = SACHEONSEONG_MOTIFS.find((item) => item.id === selectedMotifId);
+  const pairPrompt = selectedMotif ? `${selectedMotif.name} 선택 · 같은 패를 한 장 더 고르세요.` : TILE_HELP;
+  const nearBoard = remainingCount === 0 ? '남은 패 0장' : pairResult ?? (noPairs ? NO_PAIRS : pairPrompt);
+
+  React.useEffect(() => {
+    if (!screenActive || !screenReader) {
+      pendingFocus.current = null;
+      return;
+    }
+    if (!focusRequest || pendingFocus.current !== focusRequest) return;
+    let focusFrame: number | undefined;
+    let active = true;
+    const focus = (node: FocusNode) => {
+      focusFrame = requestAnimationFrame(() => {
+        if (!active || pendingFocus.current !== focusRequest) return;
+        pendingFocus.current = null;
+        AccessibilityInfo.sendAccessibilityEvent?.(node, 'focus');
+      });
+    };
+    const frame = requestAnimationFrame(() => {
+      if (pendingFocus.current !== focusRequest) return;
+      const node = targetNodes.current.get(focusRequest.key) ?? targetNodes.current.get('result');
+      if (!node) return;
+      const col = focusRequest.column;
+      if (col !== undefined && targetNodes.current.get(focusRequest.key)) {
+        const tileX = TILE_PATH_GUTTER + col * (TILE_WIDTH + TILE_GAP);
+        const viewport = width - Layout.screenPadding * 2;
+        if (tileX < horizontalX.current || tileX + TILE_WIDTH > horizontalX.current + viewport) {
+          boardScroll.current?.scrollTo({ x: Math.max(0, tileX - TILE_WIDTH), animated: false });
+        }
+      }
+      const inner = screenScroll.current?.getInnerViewRef();
+      if (!inner) { focus(node); return; }
+      node.measureLayout(inner, (_x, y, _w, h) => {
+        if (!active || pendingFocus.current !== focusRequest) return;
+        if (y < scrollY.current || y + h > scrollY.current + scrollHeight.current) {
+          screenScroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+        }
+        focus(node);
+      }, () => focus(targetNodes.current.get('result') ?? node));
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+    };
+  }, [focusRequest, screenReader, screenActive, width]);
+
   const startNewStage = (nextStage = stageNum + 1) => {
+    cancelFocus();
+    setPairResult(null);
     triggerHaptic('light');
     setStageNum(nextStage);
     setBoard(nextStage > 1 ? createSacheonseongDeal(nextStage).board : createSacheonseongBoard(4, 6));
@@ -108,18 +187,22 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   };
 
   const shuffleRemainingTiles = () => {
+    cancelFocus();
     triggerHaptic('medium');
     const nextBoard = shuffleSacheonseongBoard(board);
     setBoard(nextBoard);
     setSelectedCell(null);
     setHintPair(null);
     setActiveMatchPath(null);
-    setStatusMessage(findFirstSacheonseongHint(nextBoard)
-      ? '남은 패를 다시 섞었습니다. 돋보기로 연결할 짝을 확인할 수 있습니다.'
-      : '남은 패를 섞었지만 연결할 짝을 찾지 못했습니다.');
+    const message = findFirstSacheonseongHint(nextBoard)
+      ? '남은 패를 다시 섞었어요. 돋보기로 이어질 짝을 확인할 수 있어요.'
+      : NO_PAIRS;
+    setStatusMessage(message);
+    setPairResult(message);
   };
 
   const handleShowHint = () => {
+    cancelFocus();
     triggerHaptic('light');
     const found = findFirstSacheonseongHint(board);
     setSelectedCell(null);
@@ -128,10 +211,14 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       setHintPair(found);
       const motif = SACHEONSEONG_MOTIFS.find((m) => m.id === board[found[0].row][found[0].col].motifId);
       boardScroll.current?.scrollTo({ x: Math.max(0, TILE_PATH_GUTTER + found[0].col * (TILE_WIDTH + TILE_GAP) - TILE_WIDTH), animated: reduceMotion === false });
-      setStatusMessage(`돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요. 패판을 좌우로 밀 수 있어요.`);
+      const message = `돋보기 힌트: ${motif?.name ?? '동일'} 패 ${found[0].row + 1}행 ${found[0].col + 1}열과 ${found[1].row + 1}행 ${found[1].col + 1}열을 찾아보세요. 패판을 좌우로 밀 수 있어요.`;
+      setStatusMessage(message);
+      setPairResult('이어질 짝을 표시했어요.');
+      setHintDetails(message);
     } else {
       setHintPair(null);
-      setStatusMessage('연결할 수 있는 짝이 없습니다. [패 다시 섞기]를 눌러 주세요.');
+      setStatusMessage(NO_PAIRS);
+      setPairResult(NO_PAIRS);
     }
   };
 
@@ -139,6 +226,8 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     if (matchPending.current) return;
     const target = board[row]?.[col];
     if (!target?.motifId) return;
+    cancelFocus();
+    setPairResult(null);
 
     if (!selectedCell) {
       triggerHaptic('light');
@@ -161,9 +250,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       setHintPair(null);
       setCombo(0);
       const sameMotif = board[selectedCell.row]?.[selectedCell.col]?.motifId === target.motifId;
-      setStatusMessage(sameMotif
+      const message = sameMotif
         ? '같은 문양이지만 길이 막혀 있어요. 다른 짝을 찾거나 돋보기 힌트를 눌러 보세요.'
-        : '문양이 달라요. 방금 고른 패와 같은 문양을 찾아보세요.');
+        : '문양이 달라요. 방금 고른 패와 같은 문양을 찾아보세요.';
+      setStatusMessage(message);
+      setPairResult(message);
       return;
     }
 
@@ -172,7 +263,6 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     triggerHaptic('medium');
     playSfx('tileMatch', state.soundEnabled);
     setActiveMatchPath(path);
-    const matchedMotif = SACHEONSEONG_MOTIFS.find((m) => m.id === target.motifId);
     const nextBoard = board.map((r) =>
       r.map((c) => {
         if ((c.row === selectedCell.row && c.col === selectedCell.col) || (c.row === row && c.col === col)) {
@@ -190,8 +280,13 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
     setMaxCombo(nextMaxCombo);
     if (nextCombo >= 3) playSfx('combo', state.soundEnabled);
 
-    const leftAfter = nextBoard.reduce((sum, r) => sum + r.filter((c) => c.motifId !== null).length, 0);
+    const surviving = nextBoard.flat().filter((cell) => cell.motifId !== null);
+    const leftAfter = surviving.length;
+    const nextPair = leftAfter > 0 && findFirstSacheonseongHint(nextBoard);
+    const summary = `짝을 맞췄어요 · ${nextCombo}번 연속\n남은 패 ${leftAfter}장`;
+    let focus: FocusRequest;
     if (leftAfter === 0) {
+      focus = { key: 'complete', summary: '마지막 짝을 맞췄어요.' };
       playSfx('chime', state.soundEnabled);
       const storyRecorded = story && storyAttemptId ? recordStoryResult({ type: 'sacheonseong', maxCombo: nextMaxCombo, chapterId: story.id, attemptId: storyAttemptId }) : false;
       const storyNote = story ? (!storyRecorded ? ' 이야기 기록이 반영되지 않았어요. 마을에서 진행 상태를 확인해 주세요.' : nextMaxCombo >= 3 ? ' 이야기 목표를 마쳤습니다.' : ' 이야기 목표인 3연속에 이르지 못해 다시 도전할 수 있습니다.') : '';
@@ -199,12 +294,20 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       recordSacheonseongClear(nextMaxCombo);
       completeQuestStep('sacheonseong');
       recordGameWithNpc(GAME_COACH.sacheonseong);
-    } else if (!findFirstSacheonseongHint(nextBoard)) {
-      setStatusMessage('짝을 맞췄어요! 지금은 연결할 수 있는 패가 없어요. [패 다시 섞기]를 눌러 이어가세요.');
+    } else if (!nextPair) {
+      const message = `${summary} · ${NO_PAIRS}`;
+      setStatusMessage(message);
+      setPairResult(`짝을 맞췄어요 · 남은 패 ${leftAfter}장\n${NO_PAIRS}`);
+      focus = { key: 'shuffle', summary: message };
     } else {
-      setStatusMessage(
-        `착-딱! [${matchedMotif?.name ?? ''} (${matchedMotif?.hanja ?? ''})] 짝맞춤 성공! (${nextCombo}연속 콤보!)`,
-      );
+      const next = surviving.find((cell) => cell.row > row || (cell.row === row && cell.col > col)) ?? surviving[0];
+      setStatusMessage(summary);
+      setPairResult(summary);
+      focus = { key: tileKey(next.row, next.col), column: next.col, summary };
+    }
+    if (screenReader) {
+      pendingFocus.current = focus;
+      setFocusRequest(focus);
     }
   };
 
@@ -226,7 +329,12 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   );
 
   return (
-    <Screen testID="sacheonseong-screen" contentContainerStyle={styles.container}>
+    <Screen testID="sacheonseong-screen" contentContainerStyle={styles.container} scrollRef={screenScroll}
+      scrollViewProps={{
+        onLayout: (event) => { scrollHeight.current = event.nativeEvent.layout.height; },
+        onScroll: (event) => { scrollY.current = event.nativeEvent.contentOffset.y; },
+        scrollEventThrottle: 16,
+      }}>
       <FocusedBackgroundAudio source={BGM_CLUB_LOUNGE} enabled={state.soundEnabled} />
       <ArcadeSaveNotice />
       <ArcadeQuickSettings />
@@ -273,7 +381,13 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
 
       {/* 2. 솔잎색 다포(茶布) 매트 보드 & 고대비 원목·상아 타일 그리드 */}
       <AppText variant="caption" style={styles.boardGuide}>패는 가로로 밀어 전체를 볼 수 있습니다. 표시된 선은 빈 칸이나 바깥쪽으로 이어집니다.</AppText>
-      <ScrollView ref={boardScroll} horizontal showsHorizontalScrollIndicator accessibilityLabel="사천성 패판, 좌우로 스크롤 가능">
+      <View ref={(node) => registerTarget('result', node)} collapsable={false} accessible accessibilityLabel={nearBoard}
+        testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest ? 'none' : 'polite'}
+        style={[styles.pairStatus, { minHeight: 20 + 3 * Math.ceil((largeTextEnabled ? LineHeights.large.caption : LineHeights.standard.caption) * fontScale) }]}>
+        <AppText variant="caption" style={styles.pairStatusText}>{nearBoard}</AppText>
+      </View>
+      <ScrollView ref={boardScroll} horizontal scrollEventThrottle={16}
+        onScroll={(event) => { horizontalX.current = event.nativeEvent.contentOffset.x; }} showsHorizontalScrollIndicator accessibilityLabel="사천성 패판, 좌우로 스크롤 가능">
       <View style={styles.matBoard}>
         <Image
           source={MAT_BOARD_TEXTURE}
@@ -298,13 +412,15 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
                 (hintPair?.[0].row === cell.row && hintPair?.[0].col === cell.col) ||
                 (hintPair?.[1].row === cell.row && hintPair?.[1].col === cell.col);
               const tileImg = TILE_IMAGES[cell.motifId];
+              const key = tileKey(cell.row, cell.col);
 
               return (
                 <Pressable
-                  key={`tile-${cell.row}-${cell.col}`}
+                  key={`tile-${key}`}
+                  ref={(node) => registerTarget(key, node)}
                   testID={`sacheonseong-tile-${cell.row}-${cell.col}`}
                   accessibilityRole="button"
-                  accessibilityLabel={`${motif.name} 패 (${motif.hanja}), ${cell.row + 1}행 ${cell.col + 1}열${isHinted ? ', 힌트' : ''}`}
+                  accessibilityLabel={`${motif.name} 패 (${motif.hanja}), ${cell.row + 1}행 ${cell.col + 1}열${isHinted ? ', 힌트' : ''}${focusRequest?.key === key ? `. ${focusRequest.summary}` : ''}`}
                   accessibilityState={{ selected: isSelected }}
                   onPress={() => handleTilePress(cell.row, cell.col)}
                   style={[
@@ -353,11 +469,14 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
 
       {/* 3. 진행 안내 및 56dp 보조 도구 바 (돋보기 힌트 / 패 섞기) */}
       <Card style={styles.controlCard}>
-        <AppText variant="bodyStrong" accessibilityLiveRegion="polite" style={{ color: '#182620' }}>
-          {statusMessage}
-        </AppText>
-
-        {remainingCount === 0 ? <RoundStarsView stars={sacheonseongStars(maxCombo)} title={`제${stageNum}국 완료!`} /> : null}
+        {hintDetails ? <AppText variant="caption" style={styles.pairStatusText}>{hintDetails}</AppText> : null}
+        {remainingCount === 0 ? (
+          <View ref={(node) => registerTarget('complete', node)} collapsable={false} accessible
+            accessibilityLabel={`${statusMessage} 별 ${sacheonseongStars(maxCombo)}개.`}>
+            <RoundStarsView stars={sacheonseongStars(maxCombo)} title={`제${stageNum}국 완료!`} />
+            <AppText variant="bodyStrong" style={styles.pairStatusText}>{statusMessage}</AppText>
+          </View>
+        ) : null}
         {remainingCount === 0 ? (
           <View style={styles.stageClearCelebration}>
             <View style={styles.stageClearVfx}>
@@ -373,7 +492,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
         ) : (
           <>
             <View style={[styles.toolLegendRow, stackControls && styles.stackedRow]}>
-              <View style={[styles.toolLegendItem, stackControls && styles.stackedControl]}>
+              <View style={[styles.toolLegendItem, stackControls && styles.stackedLegend]}>
                 <Image
                   source={MAGNIFIER_ICON}
                   style={styles.toolLegendIcon}
@@ -385,7 +504,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
                   돋보기 — 이어질 짝 위치를 비춰줍니다
                 </AppText>
               </View>
-              <View style={[styles.toolLegendItem, stackControls && styles.stackedControl]}>
+              <View style={[styles.toolLegendItem, stackControls && styles.stackedLegend]}>
                 {shuffleIcon}
                 <AppText variant="caption" style={styles.toolLegendText}>
                   섞기 — 패를 다시 섞습니다
@@ -405,8 +524,10 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
                 <SeniorButton
                   testID="btn-sacheonseong-shuffle"
                   label="패 다시 섞기"
+                  ref={(node) => registerTarget('shuffle', node)}
+                  accessibilityLabel={focusRequest?.key === 'shuffle' ? `패 다시 섞기. ${focusRequest.summary}` : '패 다시 섞기'}
                   leftAccessory={shuffleIcon}
-                  variant="secondary"
+                  variant={noPairs ? 'accent' : 'secondary'}
                   onPress={shuffleRemainingTiles}
                 />
               </View>
@@ -596,6 +717,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  stackedLegend: { flex: 0, alignSelf: 'stretch' },
+  pairStatus: { justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#F7EFDC', borderWidth: 2, borderColor: '#A87B4F' },
+  pairStatusText: { color: '#182620' },
   toolLegendIcon: {
     width: 20,
     height: 20,

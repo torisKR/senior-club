@@ -17,7 +17,7 @@ import {
 import { isCalendarDayChanged, markAttendance, resetDailyMissions, resolveRankProgress, todayKey } from './arcade-logic';
 import { availableEquipment, requiredCosmetic } from './cosmetic-equipment';
 
-const STORAGE_KEY = 'senior_club_arcade_state_v1';
+import { ARCADE_STATE_KEY as STORAGE_KEY, readGolfReceipt, writeArcadeState } from './arcade-storage';
 
 export type { ArcadePersistedState, DailyMissionsState, EquippedSkinsState } from './arcade-defaults';
 
@@ -33,6 +33,7 @@ interface ArcadeContextValue {
   appearance: EquippedSkinsState;
   rankProgress: ReturnType<typeof resolveRankProgress>;
   recordParkGolfClear: (strokesDeltaFromPar: number) => void;
+  settleFreeParkGolf: (id: string, delta: number, playedDate: string) => boolean;
   recordAlkkagiWin: (doubleKnockoutsInMatch: number) => void;
   recordSacheonseongClear: (maxCombo: number) => void;
   claimAttendanceStamp: () => boolean;
@@ -41,6 +42,24 @@ interface ArcadeContextValue {
   toggleHaptic: () => void;
   toggleReduceMotion: () => void;
   triggerHaptic: (kind?: 'light' | 'medium' | 'success') => void;
+}
+
+function withCurrentDay(state: ArcadePersistedState, today: string): ArcadePersistedState {
+  return isCalendarDayChanged(state.lastDailyResetDate, today)
+    ? { ...state, dailyMissions: resetDailyMissions(state.dailyMissions, today, state.lastDailyResetDate), lastDailyResetDate: today }
+    : state;
+}
+
+function golfClear(prev: ArcadePersistedState, delta: number, countMission: boolean): ArcadePersistedState {
+  return {
+    ...prev,
+    cp: prev.cp + (delta <= 0 ? 180 : 120),
+    seals: prev.seals + 1,
+    lastPlayedMode: 'parkgolf',
+    parkGolfClears: prev.parkGolfClears + 1,
+    parkGolfBestUnderPar: Math.min(prev.parkGolfBestUnderPar, delta),
+    dailyMissions: { ...prev.dailyMissions, parkGolfDone: countMission || prev.dailyMissions.parkGolfDone },
+  };
 }
 
 const ArcadeContext = createContext<ArcadeContextValue | null>(null);
@@ -52,18 +71,8 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
       const raw = storage.getRaw(STORAGE_KEY);
       const saved: unknown = raw === null ? {} : JSON.parse(raw);
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-        const merged = mergeArcadeState(saved);
-        const today = todayKey();
-        if (isCalendarDayChanged(merged.lastDailyResetDate, today)) {
-          const corrected: ArcadePersistedState = {
-            ...merged,
-            dailyMissions: resetDailyMissions(merged.dailyMissions, today, merged.lastDailyResetDate),
-            lastDailyResetDate: today,
-          };
-          // 다음 실제 변경을 저장할 때 날짜 초기화도 함께 저장합니다.
-          return { state: corrected, protected: false, writeFailed: false, expectedRaw: raw };
-        }
-        return { state: merged, protected: false, writeFailed: false, expectedRaw: raw };
+        const state = withCurrentDay(mergeArcadeState(saved), todayKey());
+        return { state, protected: false, writeFailed: false, expectedRaw: raw };
       }
     } catch {
       // Keep the existing record untouched if it cannot be read.
@@ -80,13 +89,13 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
   const persist = useCallback((next: ArcadePersistedState): boolean => {
     if (loaded.protected || conflictRef.current) return false;
     try {
-      if (storage.getRaw(STORAGE_KEY) !== expectedRaw.current) {
+      const raw = JSON.stringify(next);
+      if (!writeArcadeState(expectedRaw.current, raw)) {
         conflictRef.current = true;
         setSaveConflict(true);
         return false;
       }
-      storage.set(STORAGE_KEY, next);
-      expectedRaw.current = JSON.stringify(next);
+      expectedRaw.current = raw;
       setSaveWriteFailed(false);
       return true;
     } catch {
@@ -101,9 +110,7 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
     (updater: (prev: ArcadePersistedState) => ArcadePersistedState) => {
       const stored = stateRef.current;
       const today = todayKey();
-      const current = isCalendarDayChanged(stored.lastDailyResetDate, today)
-        ? { ...stored, dailyMissions: resetDailyMissions(stored.dailyMissions, today, stored.lastDailyResetDate), lastDailyResetDate: today }
-        : stored;
+      const current = withCurrentDay(stored, today);
       const next = updater(current);
       if (next === stored) return;
       stateRef.current = next;
@@ -153,21 +160,45 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
   const recordParkGolfClear = useCallback(
     (strokesDeltaFromPar: number) => {
       triggerHaptic('success');
-      updateAndPersist((prev) => ({
-        ...prev,
-        cp: prev.cp + (strokesDeltaFromPar <= 0 ? 180 : 120),
-        seals: prev.seals + 1,
-        lastPlayedMode: 'parkgolf',
-        parkGolfClears: prev.parkGolfClears + 1,
-        parkGolfBestUnderPar: Math.min(prev.parkGolfBestUnderPar, strokesDeltaFromPar),
-        dailyMissions: {
-          ...prev.dailyMissions,
-          parkGolfDone: true,
-        },
-      }));
+      updateAndPersist((prev) => golfClear(prev, strokesDeltaFromPar, true));
     },
     [triggerHaptic, updateAndPersist],
   );
+
+  const settleFreeParkGolf = useCallback((id: string, delta: number, playedDate: string): boolean => {
+    const receiptKey = `senior_club_golf_receipt_v1_${id}`;
+    const adopt = (next: ArcadePersistedState, raw: string | null) => {
+      expectedRaw.current = raw;
+      stateRef.current = next;
+      setState(next);
+      conflictRef.current = false;
+      setSaveConflict(false);
+      setSaveWriteFailed(false);
+    };
+    if (loaded.protected) return false;
+    try {
+      const raw = storage.getRaw(STORAGE_KEY);
+      const receipt = readGolfReceipt(receiptKey);
+      if (receipt !== null && receipt !== 'true') return false;
+      if (receipt === 'true' && raw === expectedRaw.current) return true;
+      const saved: unknown = raw === null ? {} : JSON.parse(raw);
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+      const today = todayKey();
+      const current = withCurrentDay(raw === expectedRaw.current ? stateRef.current : mergeArcadeState(saved), today);
+      if (receipt === 'true') {
+        adopt(current, raw);
+        return true;
+      }
+      const next = golfClear(current, delta, today === playedDate);
+      const nextRaw = JSON.stringify(next);
+      if (!writeArcadeState(raw, nextRaw, receiptKey)) return false;
+      adopt(next, nextRaw);
+      triggerHaptic('success');
+      return true;
+    } catch {
+      return false;
+    }
+  }, [loaded.protected, triggerHaptic]);
 
   const recordAlkkagiWin = useCallback(
     (doubleKnockoutsInMatch: number) => {
@@ -270,6 +301,7 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
       appearance,
       rankProgress,
       recordParkGolfClear,
+      settleFreeParkGolf,
       recordAlkkagiWin,
       recordSacheonseongClear,
       claimAttendanceStamp,
@@ -288,6 +320,7 @@ export function ArcadeProvider({ children }: { children: React.ReactNode }) {
       appearance,
       rankProgress,
       recordParkGolfClear,
+      settleFreeParkGolf,
       recordAlkkagiWin,
       recordSacheonseongClear,
       claimAttendanceStamp,
