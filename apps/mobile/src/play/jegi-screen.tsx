@@ -11,7 +11,7 @@ import { useReduceMotion } from '@/fx/use-reduce-motion';
 import { useWorldActive } from '@/world/use-world-active';
 
 import { JEGI, createJegi, jegiCue, kickJegi, moveFoot, stepJegi, unsettledJegiScore, type JegiGrade, type JegiState } from './jegi-logic';
-import { jegiTiming, timingLabel, type PlayTiming } from './timing-display';
+import { jegiSpeechCue, jegiTiming, timingLabel, type PlayTiming } from './timing-display';
 import { PlayFlash, PlayShell, useBackgroundPause, useEasyMode, useSettleOnLeave, useFrameLoop, usePlayRecords, type PlayOutcome } from './play-shell';
 
 const BACKGROUND = require('../../assets/game/rpg/pixel/play/jegi_bg.png');
@@ -38,14 +38,15 @@ interface JegiView {
   resting: boolean;
   mastered: boolean;
   timing: PlayTiming;
+  speechCue: boolean;
 }
 
 const toView = (state: JegiState): JegiView => ({
   phase: state.phase, count: state.count, grade: state.lastGrade, kickSeq: state.kickSeq, whiffSeq: state.whiffSeq, footX: state.footX,
-  resting: state.cooldownMs > 0, mastered: state.mastered, timing: jegiTiming(state),
+  resting: state.cooldownMs > 0, mastered: state.mastered, timing: jegiTiming(state), speechCue: jegiSpeechCue(state),
 });
 const sameView = (a: JegiView, b: JegiView) =>
-  a.phase === b.phase && a.count === b.count && a.kickSeq === b.kickSeq && a.whiffSeq === b.whiffSeq && a.resting === b.resting && a.timing === b.timing;
+  a.phase === b.phase && a.count === b.count && a.kickSeq === b.kickSeq && a.whiffSeq === b.whiffSeq && a.resting === b.resting && a.timing === b.timing && a.speechCue === b.speechCue;
 const newSeed = () => Date.now() >>> 0;
 
 function statusText(view: JegiView, missed: boolean, easy: boolean): string {
@@ -131,7 +132,6 @@ function useJegiGame(easy: boolean, reduceMotion: boolean) {
     const cue = easy ? jegiCue(previous, next) : null;
     if (cue) triggerHaptic(cue === 'now' ? 'medium' : 'light');
     if (cue) playSfx(cue === 'now' ? 'tileMatch' : 'stoneClack', arcade.soundEnabled);
-    if (jegiTiming(next) === 'now' && jegiTiming(previous) !== 'now') AccessibilityInfo.announceForAccessibility('지금');
     sync(next);
   });
 
@@ -155,6 +155,7 @@ export function JegiScreen() {
       easy={easy}
       onToggleEasy={toggleEasy}
       actionLabel={view.phase === 'ready' ? '제기 띄우기' : '차기'}
+      timingActive={easy && view.speechCue}
       timingText={easy && view.phase !== 'over' ? view.phase === 'playing'
         ? view.resting ? '숨 고르는 중' : timingLabel(view.timing, '지금 차세요')
         : '제기를 띄워 시작하세요' : undefined}

@@ -19,6 +19,22 @@ export function stonesTiming(state: StonesState): PlayTiming {
   return msSinceOverTower(state) <= STONES.cueLeadMs ? 'late' : 'waiting';
 }
 
+// Queue the short utterance before the visual cue. TalkBack needs time to
+// start and finish speaking while the original input window keeps moving.
+const SPEECH_LEAD_MS = 500;
+
+export function jegiSpeechCue(state: JegiState): boolean {
+  if (!state.options.slow || state.phase !== 'playing' || state.cooldownMs > 0) return false;
+  const remaining = msUntilKickWindow(state);
+  return remaining > JEGI.cueLeadMs && remaining <= SPEECH_LEAD_MS;
+}
+
+export function stonesSpeechCue(state: StonesState): boolean {
+  if (!state.slow || state.phase !== 'aiming' || state.dwellMs > 0) return false;
+  const remaining = msUntilOverTower(state);
+  return remaining > STONES.cueLeadMs && remaining <= SPEECH_LEAD_MS;
+}
+
 export function timingLabel(timing: PlayTiming, now: string): string {
   if (timing === 'soon') return '준비하세요';
   if (timing === 'now') return now;

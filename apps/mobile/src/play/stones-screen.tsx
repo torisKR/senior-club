@@ -17,7 +17,7 @@ import {
   type PlacedStone, type StoneKind, type StonesState,
 } from './stones-logic';
 
-import { stonesTiming, timingLabel } from './timing-display';
+import { stonesSpeechCue, stonesTiming, timingLabel } from './timing-display';
 
 const BACKGROUND = require('../../assets/game/rpg/pixel/play/stones_bg.png');
 const SPRITES: Record<StoneKind, number> = {
@@ -33,9 +33,9 @@ const ART = { spriteHeight: 24, bodyBottom: 23, ground: 206, cameraStart: 118, m
 const LEAN_WARNING = 0.7;
 const CAMERA_MS = 300;
 
-type TowerView = Pick<StonesState, 'mastered' | 'phase' | 'tower' | 'current' | 'next' | 'score' | 'lastGrade' | 'landSeq' | 'lean' | 'collapse'> & { timing: ReturnType<typeof stonesTiming> };
-const toView = (state: StonesState): TowerView => ({ ...state, timing: stonesTiming(state) });
-const sameView = (a: TowerView, b: TowerView) => a.phase === b.phase && a.tower === b.tower && a.landSeq === b.landSeq && a.timing === b.timing;
+type TowerView = Pick<StonesState, 'mastered' | 'phase' | 'tower' | 'current' | 'next' | 'score' | 'lastGrade' | 'landSeq' | 'lean' | 'collapse'> & { timing: ReturnType<typeof stonesTiming>; speechCue: boolean };
+const toView = (state: StonesState): TowerView => ({ ...state, timing: stonesTiming(state), speechCue: stonesSpeechCue(state) });
+const sameView = (a: TowerView, b: TowerView) => a.phase === b.phase && a.tower === b.tower && a.landSeq === b.landSeq && a.timing === b.timing && a.speechCue === b.speechCue;
 const newSeed = () => Date.now() >>> 0;
 const topX = ({ tower }: Pick<StonesState, 'tower'>) => tower[tower.length - 1].x;
 const cameraFor = (tower: readonly PlacedStone[]) => Math.max(0, towerHeight(tower) - ART.cameraStart);
@@ -128,7 +128,6 @@ function useStonesGame(easy: boolean, reduceMotion: boolean) {
     const cue = easy ? stonesCue(previous, next) : null;
     if (cue) triggerHaptic(cue === 'now' ? 'medium' : 'light');
     if (cue) playSfx(cue === 'now' ? 'tileMatch' : 'putt', arcade.soundEnabled);
-    if (cue === 'now') AccessibilityInfo.announceForAccessibility('지금');
     sync(next);
   });
 
@@ -160,6 +159,7 @@ export function StonesScreen() {
       easy={easy}
       onToggleEasy={toggleEasy}
       actionLabel={waiting ? '쌓기 시작' : '놓기'}
+      timingActive={easy && view.speechCue && !waiting}
       timingText={easy ? waiting ? '준비되면 시작하세요' : timingLabel(view.timing, '지금 놓으세요') : undefined}
       actionHint={easy ? waiting ? "돌이 탑 위에 잠시 멈춥니다. '지금'이 들리거나 보이면 놓으세요." : undefined : '좌우로 오가는 돌을 지금 자리에서 떨어뜨립니다'}
       onAction={drop}

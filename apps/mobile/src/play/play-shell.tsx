@@ -157,6 +157,7 @@ export interface PlayShellProps {
   actionLabel: string;
   actionHint?: string;
   timingText?: string;
+  timingActive?: boolean;
   /** 지금은 행동 버튼을 누를 수 없음(헛발 뒤 숨 고르기 등). 이유는 actionLabel과 status 글자로도 알립니다. */
   actionDisabled?: boolean;
   onAction: () => void;
@@ -262,7 +263,15 @@ export function PlayShell(props: PlayShellProps) {
       </View>
 
       {props.timingText && playing ? (
-        <AppText variant="caption" color={PixelPalette.ink} align="center" importantForAccessibility="no">{props.timingText}</AppText>
+        <AppText
+          variant="caption"
+          color={PixelPalette.ink}
+          align="center"
+          accessibilityLabel={props.timingActive ? '지금' : undefined}
+          accessibilityLiveRegion={props.timingActive ? 'assertive' : 'none'}
+          importantForAccessibility={props.timingActive ? 'yes' : 'no'}>
+          {props.timingText}
+        </AppText>
       ) : null}
       <PlayControls {...props} />
 

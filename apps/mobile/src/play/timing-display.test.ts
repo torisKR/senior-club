@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 
 import { JEGI, createJegi, kickJegi, stepJegi } from './jegi-logic';
 import { createStones, dropStone, stepStones } from './stones-logic';
-import { jegiTiming, stonesTiming } from './timing-display';
+import { jegiSpeechCue, jegiTiming, stonesSpeechCue, stonesTiming } from './timing-display';
 
 it('shows the existing slow kick window, and hides it while a whiff is resting', () => {
   let state = kickJegi(createJegi(3, { slow: true, assist: true }));
@@ -30,4 +30,40 @@ it('shows the existing stone dwell and proceeds to late without blocking existin
     state = stepStones(state, 8);
   }
   expect([...phases]).toEqual(['waiting', 'soon', 'now', 'late']);
+});
+
+it('requests stone timing speech once before the existing visual and input window', () => {
+  let state = createStones(3, { slow: true });
+  let speechStart = -1;
+  let speechEnd = -1;
+  let windowStart = -1;
+  for (let time = 0; time < 2500; time += 8) {
+    if (stonesSpeechCue(state)) {
+      if (speechStart === -1) speechStart = time;
+      speechEnd = time;
+      expect(stonesTiming(state)).toBe('waiting');
+    }
+    if (stonesTiming(state) === 'now' && windowStart === -1) windowStart = time;
+    state = stepStones(state, 8);
+  }
+  expect(speechStart).toBeGreaterThan(0);
+  expect(windowStart - speechStart).toBeGreaterThanOrEqual(480);
+  expect(windowStart - speechEnd).toBeGreaterThanOrEqual(340);
+});
+
+it('requests kick timing speech before the existing window without changing the frame used for kicks', () => {
+  let state = kickJegi(createJegi(3, { slow: true, assist: true }));
+  let previous = false;
+  let requests = 0;
+  for (let time = 0; time < 3800; time += 8) {
+    const speech = jegiSpeechCue(state);
+    if (speech && !previous) {
+      requests += 1;
+      expect(jegiTiming(state)).toBe('waiting');
+      expect(kickJegi(state).count).toBe(0);
+    }
+    previous = speech;
+    state = stepJegi(state, 8);
+  }
+  expect(requests).toBe(1);
 });
