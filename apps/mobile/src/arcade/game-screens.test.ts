@@ -160,7 +160,7 @@ vi.mock('react-native', () => ({
     'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
     'aria-pressed': accessibilityState?.selected, disabled, onClick: onPress,
     ref: typeof ref === 'function' ? (node: HTMLButtonElement | null) => ref(measuredNode(
-      node, testID === 'sacheonseong-tile-0-2' ? 'tile' : undefined,
+      node, testID?.startsWith('sacheonseong-tile-') ? 'tile' : undefined,
     )) : ref,
   }, children),
 }));
@@ -1012,6 +1012,35 @@ describe('arcade screens', () => {
     await act(async () => vi.advanceTimersByTimeAsync(950));
     expect(container.querySelector('[data-testid="sacheonseong-match-path"]')).toBeNull();
     expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(screenReader ? 1 : 0);
+  });
+
+  it.each([
+    ['first tile fully visible', 1, 20, '0-4', '0-5', '1-0', false],
+    ['last tile clipped by two dp', 2, 12, '0-1', '0-4', '0-5', true],
+    ['last tile visibly clipped control', 2, 0, '0-1', '0-4', '0-5', true],
+    ['last tile fully visible control', 2, 16, '0-1', '0-4', '0-5', false],
+  ] as const)('accounts for the board border before focusing the next tile: %s', async (_name, stageNum, horizontalOffset, first, second, next, needsScroll) => {
+    vi.useFakeTimers();
+    Object.assign(mocks.textLayout, { width: 360, fontScale: 1.5, large: true });
+    Object.assign(mocks.a11y, { primary: 'tile', primaryTop: 20, horizontalOffset });
+    if (stageNum === 2) {
+      mocks.values.set(tileRoundKey, JSON.stringify({
+        stageNum, board: createSacheonseongDeal(2).board, combo: 0, maxCombo: 0, statusMessage: '2국',
+      }));
+    }
+    await render(screens.SacheonseongTileScreen);
+    await press(`sacheonseong-tile-${first}`);
+    await press(`sacheonseong-tile-${second}`);
+    await flushFocus();
+    const target = container.querySelector(`[data-testid="sacheonseong-tile-${next}"]`);
+    expect(target?.getAttribute('aria-label')).toContain('짝을 맞췄어요');
+    expect(mocks.a11y.sendFocus).toHaveBeenCalledExactlyOnceWith(target, 'focus');
+    if (needsScroll) {
+      expect(mocks.a11y.horizontalScrollTo).toHaveBeenCalledExactlyOnceWith({ x: expect.any(Number), animated: false });
+      expect(mocks.a11y.horizontalScrollTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.a11y.sendFocus.mock.invocationCallOrder[0]);
+    } else {
+      expect(mocks.a11y.horizontalScrollTo).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps the viewport when the fallback is already visible', async () => {

@@ -44,6 +44,7 @@ const MAT_BOARD_TEXTURE = require('../../assets/game/rpg/pixel/arcade/board_sach
 const MAGNIFIER_ICON = require('../../assets/game/rpg/ui/ui_icon_magnifier_01.png');
 const SHUFFLE_ICON = require('../../assets/game/rpg/ui/ui_icon_shuffle_pixel.png');
 const SHUFFLE_GRID_SIZE = 16;
+const BOARD_BORDER_WIDTH = 4;
 const ROUND_KEY = 'senior_club_tile_round_v1';
 const TILE_HELP = '같은 문양의 패를 두 장 고르세요.';
 const NO_PAIRS = '이어질 짝이 없어요. 패 다시 섞기를 눌러 주세요.';
@@ -181,7 +182,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
           }
           const col = focusRequest.column;
           if (col !== undefined) {
-            const tileX = TILE_PATH_GUTTER + col * (TILE_WIDTH + TILE_GAP);
+            const tileX = BOARD_BORDER_WIDTH + TILE_PATH_GUTTER + col * (TILE_WIDTH + TILE_GAP);
             const viewport = Math.min(width, Layout.maxContentWidth) - Layout.screenPadding * 2;
             if (tileX < horizontalX.current || tileX + TILE_WIDTH > horizontalX.current + viewport) {
               boardScroll.current?.scrollTo({ x: Math.max(0, tileX - TILE_WIDTH), animated: false });
@@ -650,7 +651,7 @@ const styles = StyleSheet.create({
   matBoard: {
     backgroundColor: '#0E5142',
     borderRadius: PixelRadius,
-    borderWidth: 4,
+    borderWidth: BOARD_BORDER_WIDTH,
     borderColor: '#6E4228',
     position: 'relative',
   },
