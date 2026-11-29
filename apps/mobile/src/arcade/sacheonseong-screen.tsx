@@ -74,8 +74,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const horizontalX = useRef(0);
   const targetNodes = useRef(new Map<string, FocusNode>());
   const pendingFocus = useRef<FocusRequest | null>(null);
+  const resumeFocus = useRef<(() => void) | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [pairResult, setPairResult] = useState<{ message: string; source: 'hint' | 'play' } | null>(null);
+  if (focusRequest && (!screenActive || !screenReader)) setFocusRequest(null);
+
   const cancelFocus = () => {
     pendingFocus.current = null;
     setFocusRequest(null);
@@ -126,9 +129,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   const nearBoard = remainingCount === 0 ? '남은 패 0장' : pairResult?.message ?? (noPairs ? NO_PAIRS : pairPrompt);
   const nextStageLabel = story ? '이야기 도전 다시 하기' : '다음 스테이지 대국 시작하기';
   const completionLabel = `${statusMessage} 별 ${sacheonseongStars(maxCombo)}개.`;
-  const fallbackLabel = focusRequest?.key === 'complete'
-    ? `${nearBoard}. ${completionLabel} ‘${nextStageLabel}’ 버튼을 선택해 주세요.`
-    : nearBoard;
+  const showFallback = focusRequest?.key === 'result';
+  const completed = remainingCount === 0;
+  const fallbackLabel = completed
+    ? `${completionLabel} ‘${nextStageLabel}’ 버튼을 선택해 주세요.`
+    : focusRequest?.summary;
 
   React.useEffect(() => {
     if (!screenActive || !screenReader) {
@@ -136,41 +141,77 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       return;
     }
     if (!focusRequest || pendingFocus.current !== focusRequest) return;
-    let focusFrame: number | undefined;
+    let frame: number | undefined;
+    let measuring = false;
     let active = true;
-    const focus = (node: FocusNode) => {
-      focusFrame = requestAnimationFrame(() => {
-        if (!active || pendingFocus.current !== focusRequest) return;
-        pendingFocus.current = null;
-        AccessibilityInfo.sendAccessibilityEvent?.(node, 'focus');
+    const isCurrent = () => active && pendingFocus.current === focusRequest;
+    const switchToResult = () => {
+      if (!isCurrent() || focusRequest.key === 'result') return;
+      const fallback = {
+        key: 'result',
+        summary: focusRequest.column === undefined ? focusRequest.summary : `${focusRequest.summary}. 다음 패를 선택해 주세요.`,
+      };
+      pendingFocus.current = fallback;
+      setFocusRequest(fallback);
+    };
+    const schedule = () => {
+      if (!isCurrent() || frame !== undefined || measuring) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (!isCurrent()) return;
+        const scroll = screenScroll.current;
+        const inner = scroll?.getInnerViewRef();
+        if (!scroll || !inner || scrollHeight.current <= 0) return;
+        const node = targetNodes.current.get(focusRequest.key);
+        if (!node) {
+          switchToResult();
+          return;
+        }
+        measuring = true;
+        node.measureLayout(inner, (_x, y, _w, h) => {
+          measuring = false;
+          if (!isCurrent()) return;
+          if (targetNodes.current.get(focusRequest.key) !== node || screenScroll.current !== scroll) {
+            schedule();
+            return;
+          }
+          if (h <= 0) {
+            switchToResult();
+            return;
+          }
+          const col = focusRequest.column;
+          if (col !== undefined) {
+            const tileX = TILE_PATH_GUTTER + col * (TILE_WIDTH + TILE_GAP);
+            const viewport = Math.min(width, Layout.maxContentWidth) - Layout.screenPadding * 2;
+            if (tileX < horizontalX.current || tileX + TILE_WIDTH > horizontalX.current + viewport) {
+              boardScroll.current?.scrollTo({ x: Math.max(0, tileX - TILE_WIDTH), animated: false });
+            }
+          }
+          if (y < scrollY.current || y + h > scrollY.current + scrollHeight.current) {
+            scroll.scrollTo({ y: Math.max(0, y - 12), animated: false });
+          }
+          frame = requestAnimationFrame(() => {
+            frame = undefined;
+            if (!isCurrent()) return;
+            if (targetNodes.current.get(focusRequest.key) !== node || screenScroll.current !== scroll) {
+              schedule();
+              return;
+            }
+            pendingFocus.current = null;
+            AccessibilityInfo.sendAccessibilityEvent?.(node, 'focus');
+          });
+        }, () => {
+          measuring = false;
+          switchToResult();
+        });
       });
     };
-    const frame = requestAnimationFrame(() => {
-      if (pendingFocus.current !== focusRequest) return;
-      const node = targetNodes.current.get(focusRequest.key) ?? targetNodes.current.get('result');
-      if (!node) return;
-      const col = focusRequest.column;
-      if (col !== undefined && targetNodes.current.get(focusRequest.key)) {
-        const tileX = TILE_PATH_GUTTER + col * (TILE_WIDTH + TILE_GAP);
-        const viewport = width - Layout.screenPadding * 2;
-        if (tileX < horizontalX.current || tileX + TILE_WIDTH > horizontalX.current + viewport) {
-          boardScroll.current?.scrollTo({ x: Math.max(0, tileX - TILE_WIDTH), animated: false });
-        }
-      }
-      const inner = screenScroll.current?.getInnerViewRef();
-      if (!inner) { focus(node); return; }
-      node.measureLayout(inner, (_x, y, _w, h) => {
-        if (!active || pendingFocus.current !== focusRequest) return;
-        if (y < scrollY.current || y + h > scrollY.current + scrollHeight.current) {
-          screenScroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
-        }
-        focus(node);
-      }, () => focus(targetNodes.current.get('result') ?? node));
-    });
+    resumeFocus.current = schedule;
+    schedule();
     return () => {
       active = false;
-      cancelAnimationFrame(frame);
-      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      resumeFocus.current = null;
+      if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [focusRequest, screenReader, screenActive, width]);
 
@@ -306,7 +347,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       setPairResult({ message: summary, source: 'play' });
       focus = { key: tileKey(next.row, next.col), column: next.col, summary };
     }
-    if (screenReader) {
+    if (screenReader && screenActive) {
       pendingFocus.current = focus;
       setFocusRequest(focus);
     }
@@ -332,7 +373,11 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   return (
     <Screen testID="sacheonseong-screen" contentContainerStyle={styles.container} scrollRef={screenScroll}
       scrollViewProps={{
-        onLayout: (event) => { scrollHeight.current = event.nativeEvent.layout.height; },
+        onLayout: (event) => {
+          scrollHeight.current = event.nativeEvent.layout.height;
+          resumeFocus.current?.();
+        },
+        onContentSizeChange: () => resumeFocus.current?.(),
         onScroll: (event) => { scrollY.current = event.nativeEvent.contentOffset.y; },
         scrollEventThrottle: 16,
       }}>
@@ -369,7 +414,10 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
         </AppText>
       </View>
       <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />
-      {story && storyAttemptId ? <StoryTrialNotice chapter={story} onLeave={onLeaveStory} canAbandon={remainingCount > 0} onAbandon={() => {
+      {story && storyAttemptId ? <StoryTrialNotice chapter={story} onLeave={onLeaveStory && (() => {
+        cancelFocus();
+        onLeaveStory();
+      })} canAbandon={!completed} onAbandon={() => {
         recordStoryResult({ type: 'sacheonseong', outcome: 'failure', chapterId: story.id, attemptId: storyAttemptId });
         startNewStage(stageNum);
       }} /> : null}
@@ -381,15 +429,22 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       />
 
       {/* 2. 솔잎색 다포(茶布) 매트 보드 & 고대비 원목·상아 타일 그리드 */}
-      <AppText variant="caption" style={styles.boardGuide}>패는 가로로 밀어 전체를 볼 수 있습니다. 표시된 선은 빈 칸이나 바깥쪽으로 이어집니다.</AppText>
+      <AppText variant="caption" style={styles.boardGuide}
+        accessibilityElementsHidden={completed} importantForAccessibility={completed ? 'no' : 'auto'}>
+        패는 가로로 밀어 전체를 볼 수 있습니다. 표시된 선은 빈 칸이나 바깥쪽으로 이어집니다.
+      </AppText>
       <View ref={(node) => registerTarget('result', node)} collapsable={false}
-        accessible={Boolean(focusRequest)} accessibilityLabel={focusRequest ? fallbackLabel : undefined}
+        onLayout={() => resumeFocus.current?.()}
+        accessible={showFallback} accessibilityLabel={showFallback ? fallbackLabel : undefined}
+        accessibilityElementsHidden={completed && !showFallback}
+        importantForAccessibility={completed && !showFallback ? 'no-hide-descendants' : 'auto'}
         style={[styles.pairStatus, { minHeight: 20 + 3 * Math.ceil((largeTextEnabled ? LineHeights.large.caption : LineHeights.standard.caption) * fontScale) }]}>
         <AppText variant="caption" style={styles.pairStatusText} selectable={false}
-          testID="sacheonseong-pair-result" accessibilityLiveRegion={focusRequest || pairResult?.source === 'hint' ? 'none' : 'polite'}
+          testID="sacheonseong-pair-result" accessibilityLiveRegion={completed || focusRequest || pairResult?.source === 'hint' ? 'none' : 'polite'}
           importantForAccessibility={focusRequest ? 'no' : 'yes'}>{nearBoard}</AppText>
       </View>
       <ScrollView ref={boardScroll} horizontal scrollEventThrottle={16}
+        accessibilityElementsHidden={completed} importantForAccessibility={completed ? 'no-hide-descendants' : 'auto'}
         onScroll={(event) => { horizontalX.current = event.nativeEvent.contentOffset.x; }} showsHorizontalScrollIndicator accessibilityLabel="사천성 패판, 좌우로 스크롤 가능">
       <View style={styles.matBoard}>
         <Image
@@ -473,7 +528,9 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
       {/* 3. 진행 안내 및 56dp 보조 도구 바 (돋보기 힌트 / 패 섞기) */}
       <Card style={styles.controlCard}>
         {remainingCount === 0 ? (
-          <View ref={(node) => registerTarget('complete', node)} collapsable={false} accessible
+          <View ref={(node) => registerTarget('complete', node)} collapsable={false} accessible={!showFallback}
+            accessibilityElementsHidden={showFallback}
+            importantForAccessibility={showFallback ? 'no-hide-descendants' : 'auto'}
             accessibilityLabel={completionLabel}>
             <View importantForAccessibility="no-hide-descendants">
               <RoundStarsView stars={sacheonseongStars(maxCombo)} title={`제${stageNum}국 완료!`} />
