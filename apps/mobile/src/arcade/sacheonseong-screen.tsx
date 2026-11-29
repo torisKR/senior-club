@@ -40,7 +40,8 @@ import { BGM_CLUB_LOUNGE } from '@/audio/bgm';
 const TILE_SET_IMAGE = require('../../assets/game/rpg/pixel/arcade/sacheonseong_tile_set.png');
 const MAT_BOARD_TEXTURE = require('../../assets/game/rpg/pixel/arcade/board_sacheonseong.png');
 const MAGNIFIER_ICON = require('../../assets/game/rpg/ui/ui_icon_magnifier_01.png');
-const SHUFFLE_ICON = require('../../assets/game/rpg/ui/ui_icon_shuffle_01.png');
+const SHUFFLE_ICON = require('../../assets/game/rpg/ui/ui_icon_shuffle_pixel.png');
+const SHUFFLE_GRID_SIZE = 16;
 const ROUND_KEY = 'senior_club_tile_round_v1';
 
 const TILE_IMAGES: Record<string, NonNullable<ImageProps['source']>> = {
@@ -55,7 +56,7 @@ const TILE_IMAGES: Record<string, NonNullable<ImageProps['source']>> = {
 };
 
 export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyChapter?: string; onLeaveStory?: () => void } = {}) {
-  const { width, fontScale } = useWindowDimensions();
+  const { width, fontScale, scale } = useWindowDimensions();
   const { largeTextEnabled } = useAppState();
   const reduceMotion = useReduceMotion();
   const stackControls = width < 360 || fontScale >= 1.3 || largeTextEnabled;
@@ -208,6 +209,21 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
   };
 
   const visiblePath = activeMatchPath ?? (hintPair ? findSacheonseongPath(board, hintPair[0], hintPair[1]) : null);
+  // 20dp에 가장 가까운 정수 배율로 그려 물리 픽셀 경계에 맞춥니다.
+  const shuffleIconSize = SHUFFLE_GRID_SIZE * Math.max(1, Math.round(20 * scale / SHUFFLE_GRID_SIZE)) / scale;
+  const shuffleIcon = (
+    <Image
+      source={SHUFFLE_ICON}
+      style={{ width: shuffleIconSize, height: shuffleIconSize, flexShrink: 0 }}
+      contentFit="contain"
+      allowDownscaling={false}
+      // Android drawable 번호를 그대로 쓰므로 이전 APK의 디스크 이미지를 피합니다.
+      cachePolicy="memory"
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    />
+  );
 
   return (
     <Screen testID="sacheonseong-screen" contentContainerStyle={styles.container}>
@@ -370,13 +386,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
                 </AppText>
               </View>
               <View style={[styles.toolLegendItem, stackControls && styles.stackedControl]}>
-                <Image
-                  source={SHUFFLE_ICON}
-                  style={styles.toolLegendIcon}
-                  contentFit="contain"
-                  accessibilityElementsHidden
-                  importantForAccessibility="no-hide-descendants"
-                />
+                {shuffleIcon}
                 <AppText variant="caption" style={styles.toolLegendText}>
                   섞기 — 패를 다시 섞습니다
                 </AppText>
@@ -394,7 +404,8 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
               <View style={stackControls ? styles.stackedControl : { flex: 1 }}>
                 <SeniorButton
                   testID="btn-sacheonseong-shuffle"
-                  label="🔄 패 다시 섞기"
+                  label="패 다시 섞기"
+                  leftAccessory={shuffleIcon}
                   variant="secondary"
                   onPress={shuffleRemainingTiles}
                 />

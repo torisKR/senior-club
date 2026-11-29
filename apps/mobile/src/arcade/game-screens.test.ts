@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => {
     appearance: { putter: 'persimmon', stone: 'black', tile: 'ivory_wood' },
     recordParkGolfClear: vi.fn(), recordAlkkagiWin: vi.fn(), recordSacheonseongClear: vi.fn(), triggerHaptic: vi.fn(),
   };
-  const textLayout = { width: 393, fontScale: 1, large: false };
+  const textLayout = { width: 393, fontScale: 1, scale: 3, large: false };
   const animation = {
     reduceMotion: true, values: [] as { value: number }[], stop: vi.fn(), layout: null as null | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void),
     finish: null as null | ((result: { finished: boolean }) => void),
@@ -91,8 +91,9 @@ vi.mock('@/components/ui', () => ({
   Card: ({ children }: { children?: ReactNode }) => createElement('section', null, children),
   AppText: ({ children, style, variant }: { children?: ReactNode; style?: unknown; variant?: string }) =>
     createElement('span', { 'data-style': JSON.stringify(style), 'data-variant': variant }, children),
-  SeniorButton: ({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) =>
-    createElement('button', { 'data-testid': testID, onClick: onPress }, label),
+  SeniorButton: ({ label, leftAccessory, onPress, testID }: {
+    label: string; leftAccessory?: ReactNode; onPress: () => void; testID?: string;
+  }) => createElement('button', { 'data-testid': testID, 'data-has-icon': Boolean(leftAccessory), onClick: onPress }, label),
 }));
 vi.mock('@/constants/theme', () => ({
   FontWeights: { strong: 'bold', emphasis: 'bold' }, Layout: { screenPadding: 16 },
@@ -560,6 +561,28 @@ describe('arcade screens', () => {
     );
     await press('btn-sacheonseong-hint');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
+  });
+
+  it('shows the shuffle icon and button text when reopening a saved board', async () => {
+    const board = createSacheonseongBoard().map((row) => row.map((cell) =>
+      cell.row === 0 && cell.col < 2 ? { ...cell, motifId: null } : cell,
+    ));
+    const remainingMotifs = board.flat().flatMap((cell) => cell.motifId ? [cell.motifId] : []).sort();
+    mocks.values.set('senior_club_tile_round_v1', JSON.stringify({
+      stageNum: 1, board, combo: 1, maxCombo: 1, statusMessage: '짝맞춤 성공!',
+    }));
+    await render(screens.SacheonseongTileScreen);
+    const shuffle = container.querySelector<HTMLButtonElement>('[data-testid="btn-sacheonseong-shuffle"]');
+    expect(shuffle?.textContent).toBe('패 다시 섞기');
+    expect(shuffle?.dataset.hasIcon).toBe('true');
+    await press('btn-sacheonseong-shuffle');
+    const round = saved('senior_club_tile_round_v1');
+    const shuffledBoard = round.board as typeof board;
+    expect(shuffledBoard).not.toEqual(board);
+    expect(shuffledBoard[0].slice(0, 2)).toEqual(board[0].slice(0, 2));
+    expect(shuffledBoard.flat().flatMap((cell) => cell.motifId ? [cell.motifId] : []).sort()).toEqual(remainingMotifs);
+    expect(round).toMatchObject({ stageNum: 1, combo: 1, maxCombo: 1 });
+    expect(mocks.arcade.recordSacheonseongClear).not.toHaveBeenCalled();
   });
 
   it('explains whether a pair has different motifs or a blocked path', async () => {
