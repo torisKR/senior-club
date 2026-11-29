@@ -25,14 +25,12 @@ const SPEECH_LEAD_MS = 500;
 
 export function jegiSpeechCue(state: JegiState): boolean {
   if (!state.options.slow || state.phase !== 'playing' || state.cooldownMs > 0) return false;
-  const remaining = msUntilKickWindow(state);
-  return remaining > JEGI.cueLeadMs && remaining <= SPEECH_LEAD_MS;
+  if (state.vh < 0 && state.h < -JEGI.slowWindow.late) return false;
+  return msUntilKickWindow(state) <= SPEECH_LEAD_MS;
 }
 
 export function stonesSpeechCue(state: StonesState): boolean {
-  if (!state.slow || state.phase !== 'aiming' || state.dwellMs > 0) return false;
-  const remaining = msUntilOverTower(state);
-  return remaining > STONES.cueLeadMs && remaining <= SPEECH_LEAD_MS;
+  return state.slow && state.phase === 'aiming' && msUntilOverTower(state) <= SPEECH_LEAD_MS;
 }
 
 export function timingLabel(timing: PlayTiming, now: string): string {

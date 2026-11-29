@@ -263,15 +263,15 @@ export function PlayShell(props: PlayShellProps) {
       </View>
 
       {props.timingText && playing ? (
-        <AppText
-          variant="caption"
-          color={PixelPalette.ink}
-          align="center"
-          accessibilityLabel={props.timingActive ? '지금' : undefined}
-          accessibilityLiveRegion={props.timingActive ? 'assertive' : 'none'}
-          importantForAccessibility={props.timingActive ? 'yes' : 'no'}>
-          {props.timingText}
-        </AppText>
+        <View>
+          <AppText variant="caption" color="transparent" selectable={false}
+            accessibilityLiveRegion="assertive" importantForAccessibility={props.timingActive ? 'yes' : 'no'}
+            style={styles.timingSpeech}>
+            {props.timingActive ? '지금' : ''}
+          </AppText>
+          <AppText variant="caption" color={PixelPalette.ink} align="center" selectable={false}
+            importantForAccessibility="no">{props.timingText}</AppText>
+        </View>
       ) : null}
       <PlayControls {...props} />
 
@@ -377,6 +377,8 @@ const styles = StyleSheet.create({
   controls: { flexDirection: 'row', gap: 10 },
   easyButton: { flex: 1, minHeight: 72 },
   actionButton: { flex: 1.3, minHeight: 72 },
+  // Keep the live region's text stable while the separate visual cue changes.
+  timingSpeech: { position: 'absolute', top: 0, left: 0 },
   resultScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: `${PixelPalette.outline}99` },
   resultScroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   result: { gap: 12, alignItems: 'stretch' },

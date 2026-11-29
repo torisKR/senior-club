@@ -35,20 +35,26 @@ it('shows the existing stone dwell and proceeds to late without blocking existin
 it('requests stone timing speech once before the existing visual and input window', () => {
   let state = createStones(3, { slow: true });
   let speechStart = -1;
-  let speechEnd = -1;
+  let speechStarts = 0;
+  let speaking = false;
   let windowStart = -1;
   for (let time = 0; time < 2500; time += 8) {
-    if (stonesSpeechCue(state)) {
-      if (speechStart === -1) speechStart = time;
-      speechEnd = time;
+    const speech = stonesSpeechCue(state);
+    if (speech && !speaking) {
+      speechStarts += 1;
+      speechStart = time;
       expect(stonesTiming(state)).toBe('waiting');
     }
-    if (stonesTiming(state) === 'now' && windowStart === -1) windowStart = time;
+    speaking = speech;
+    if (stonesTiming(state) === 'now' && windowStart === -1) {
+      windowStart = time;
+      expect(speech).toBe(true);
+    }
     state = stepStones(state, 8);
   }
   expect(speechStart).toBeGreaterThan(0);
   expect(windowStart - speechStart).toBeGreaterThanOrEqual(480);
-  expect(windowStart - speechEnd).toBeGreaterThanOrEqual(340);
+  expect(speechStarts).toBe(1);
 });
 
 it('requests kick timing speech before the existing window without changing the frame used for kicks', () => {
