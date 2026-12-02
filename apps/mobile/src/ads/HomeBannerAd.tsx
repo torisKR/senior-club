@@ -1,5 +1,5 @@
 import { useIsFocused } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, View, useWindowDimensions } from 'react-native';
 import { BannerAd, BannerAdSize } from 'react-native-google-mobile-ads';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { useAds } from './AdsProvider';
 import { resolveAndroidBannerId } from './config';
+import { adDisplayed, adFailedToLoad, adLoaded, adOpened, adPaid, type AdSession } from './revenuecat-ads';
 
 export function HomeBannerAd(): React.ReactElement | null {
   const { canRequestAds } = useAds();
@@ -70,6 +71,7 @@ function MeasuredBanner({
 function BannerContent({ unitId, width }: { unitId: string; width: number }): React.ReactElement | null {
   const theme = useTheme();
   const [failed, setFailed] = useState(false);
+  const session = useRef<AdSession | null>(null);
   if (failed) return null;
 
   return (
@@ -90,7 +92,16 @@ function BannerContent({ unitId, width }: { unitId: string; width: number }): Re
         unitId={unitId}
         size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
         width={width}
-        onAdFailedToLoad={() => setFailed(true)}
+        onAdLoaded={() => {
+          session.current = adLoaded('banner', 'home_banner', unitId);
+        }}
+        onAdImpression={() => adDisplayed(session.current)}
+        onAdOpened={() => adOpened(session.current)}
+        onPaid={(event) => adPaid(session.current, event)}
+        onAdFailedToLoad={(error) => {
+          adFailedToLoad('banner', 'home_banner', unitId, error);
+          setFailed(true);
+        }}
       />
     </View>
   );
