@@ -8,9 +8,13 @@ import type Purchases from 'react-native-purchases';
 type Tracker = (typeof Purchases)['adTracker'];
 type Format = 'banner';
 
+let billing: Promise<typeof import('@/billing/revenuecat')> | null = null;
+
 async function send(track: (adTracker: Tracker) => Promise<void>): Promise<void> {
   try {
-    const { withRevenueCat } = await import('@/billing/revenuecat');
+    // One shared load: every event waits on the same import.
+    billing ??= import('@/billing/revenuecat');
+    const { withRevenueCat } = await billing;
     await withRevenueCat(async (sdk) => {
       if (sdk) await track(sdk.adTracker);
     });
