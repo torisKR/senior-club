@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BillingProvider, useBilling, type BillingContextValue, type BillingProviderProps } from './BillingProvider';
+import type { BillingPurchase } from './billing-port';
 import { createFakeBilling, type FakeBilling } from './fake-billing';
+import { REMOVE_ADS_PRODUCT_ID } from './product';
 
 vi.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove: () => undefined }) },
@@ -14,6 +16,7 @@ let container: HTMLDivElement;
 let root: Root;
 let fake: FakeBilling;
 let current: BillingContextValue;
+let notifyReconciliation: (() => void) | undefined;
 const sync = vi.fn();
 
 function Probe() {
@@ -26,6 +29,10 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   sync.mockReset();
   fake = createFakeBilling();
+  fake.billing.subscribeReconciliation = (listener) => {
+    notifyReconciliation = listener;
+    return () => { notifyReconciliation = undefined; };
+  };
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -37,6 +44,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   container.remove();
   vi.unstubAllGlobals();
 });
@@ -68,5 +76,31 @@ describe('billing and RevenueCat observer', () => {
     fake.seedOwned();
     await act(async () => { expect(await current.restore()).toEqual({ status: 'none' }); });
     expect(current.owned).toBe(false);
+  });
+
+  it('rechecks once after purchase when store updates arrive while checkout is busy', async () => {
+    vi.useFakeTimers();
+    let finishCheckout: (purchase: BillingPurchase) => void = () => { throw new Error('Checkout has not started'); };
+    const pendingCheckout = new Promise<BillingPurchase>((resolve) => { finishCheckout = resolve; });
+    const buy = vi.spyOn(fake.billing, 'buy').mockReturnValue(pendingCheckout);
+    const query = vi.spyOn(fake.billing, 'ownedTokens');
+    const outcome = current.buy();
+    expect(await current.buy()).toMatchObject({ status: 'failed', retryable: true });
+    expect(buy).toHaveBeenCalledOnce();
+
+    for (let event = 0; event < 2; event += 1) {
+      notifyReconciliation?.();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    }
+    expect(query).not.toHaveBeenCalled();
+    fake.seedOwned('approved-token');
+    await act(async () => {
+      finishCheckout({ productId: REMOVE_ADS_PRODUCT_ID, purchaseToken: 'approved-token', isPending: true });
+      expect(await outcome).toEqual({ status: 'pending' });
+    });
+
+    expect(query).toHaveBeenCalledOnce();
+    expect(current).toMatchObject({ owned: true, verifiedAbsent: false });
+    expect(fake.finishedTokens()).toEqual(['approved-token']);
   });
 });

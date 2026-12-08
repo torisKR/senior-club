@@ -4,6 +4,7 @@ import { FIELD_MAP } from '../maps/field';
 import { MARKET_MAP } from '../maps/market';
 import { MOUNTAIN_MAP } from '../maps/mountain';
 import { SEASIDE_MAP } from '../maps/seaside';
+import { isWalkable } from '../maps/tiles';
 import { computeTileVisuals } from './tile-visuals';
 
 const at = (x: number, y: number) => computeTileVisuals(FIELD_MAP)[y * 64 + x];
@@ -42,8 +43,19 @@ describe('computeTileVisuals on the new maps', () => {
   it('lays the log bridge and the fishing dock over the stream', () => {
     expect(mt(36, 35)).toEqual({ base: 'mtStream', decor: 'mtBridge' });
     expect(mt(37, 30)).toEqual({ base: 'mtStream', decor: 'dock' });
+  });
+
+  it('distinguishes the stone path, beach and ocean and draws the pier over the floor at its foot', () => {
     const seaside = computeTileVisuals(SEASIDE_MAP);
-    expect(seaside[16 * 32 + 16]).toEqual({ base: 'water', decor: 'dock' }); // 바닷가 선착장은 그대로
+    const sea = (x: number, y: number) => seaside[y * 32 + x];
+    expect(sea(8, 8)).toEqual({ base: 'path', decor: null });
+    expect(sea(9, 14)).toEqual({ base: 'sand', decor: null });
+    expect(sea(9, 15)).toEqual({ base: 'water', decor: null });
+    expect(sea(16, 14)).toEqual({ base: 'sand', decor: 'dock' });
+    expect(sea(16, 15)).toEqual({ base: 'water', decor: 'dock' });
+    expect(isWalkable(SEASIDE_MAP, 9, 14)).toBe(true);
+    expect(isWalkable(SEASIDE_MAP, 9, 15)).toBe(false);
+    expect(isWalkable(SEASIDE_MAP, 16, 15)).toBe(true);
   });
 
   it('puts props on the floor around them and forest floor under deep woods', () => {

@@ -11,6 +11,7 @@ export interface ParkGolfShot { angleDeg: number; power: number }
 export interface ParkGolfBall extends Point { vx: number; vy: number; moving: boolean; holed: boolean; lipped: boolean }
 export interface ParkGolfStepEvents { bouncedWall: boolean; bouncedBumper: boolean; inBunker: boolean; lippedOut: boolean; holed: boolean }
 export interface ParkGolfRoll extends ParkGolfShotResult { lippedOut: boolean }
+export interface ParkGolfAim { shot: ParkGolfShot; result: ParkGolfRoll }
 
 export const PARK_GOLF_STEP_SECONDS = 1 / 60;
 export const PARK_GOLF_BUTTON_ANGLES = [-15, -5, 0, 5, 15] as const;
@@ -170,6 +171,15 @@ export function rollParkGolfShot(hole: ParkGolfHoleSpec, from: Point, shot: Park
   const finalPos = ball.holed ? { x: hole.cup.x, y: hole.cup.y } : round1(ball);
   const distanceToCup = ball.holed ? 0 : Number(Math.hypot(finalPos.x - hole.cup.x, finalPos.y - hole.cup.y).toFixed(1));
   return { path, finalPos, holed: ball.holed, distanceToCup, ...flags };
+}
+
+/** 힘을 바꾸기 전에 같은 방향에서 세 단계의 도착 지점을 비교합니다. */
+export function previewParkGolfButtons(hole: ParkGolfHoleSpec, from: Point, aimOffsetDeg: number): Record<1 | 2 | 3, ParkGolfAim> {
+  const preview = (powerStep: 1 | 2 | 3) => {
+    const shot = buttonShot(hole, from, aimOffsetDeg, powerStep);
+    return { shot, result: rollParkGolfShot(hole, from, shot) };
+  };
+  return { 1: preview(1), 2: preview(2), 3: preview(3) };
 }
 
 /** 조준 중 보여 줄 짧은 예상 경로(처음 일부만). */

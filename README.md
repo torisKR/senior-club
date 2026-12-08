@@ -1,8 +1,8 @@
-# 시니어클럽 — Android 게임
+# 시니어클럽 — 청솔마을 픽셀 RPG
 
-Expo 기반의 계정 없는 Android 게임이다. 청솔마을의 이야기와 파크골프·알까기·사천성, 명인전당을 제공한다. 게임 진행과 설정은 기기에 저장한다. 이전 회원·모임·게시판·채팅 서비스와 커뮤니티 웹/API는 이 저장소의 현재 서비스가 아니다. 게임에 로그인은 필요하지 않지만 광고, 이용 분석, 구매 확인과 복원 등 외부 SDK 기능은 네트워크와 해당 서비스 상태에 영향을 받는다.
+Expo 기반의 계정 없는 Android·iOS 게임이다. 청솔마을에서 산책·낚시·텃밭으로 이어지는 느린 편지와, 기존 여섯 막과 파크골프·알까기·사천성·명인전당을 제공한다. 게임 진행과 설정은 기기에 저장한다. 광고, 이용 분석, 구매 확인과 복원은 플랫폼별 외부 서비스에 의존한다.
 
-앱 설정의 패키지는 `com.toris.seniorclub`, 버전은 `0.1.5`다. 설정의 versionCode는 릴리스용 확정 번호가 아니다. Play workflow는 실행할 때 Play 이력을 조회해 새 번호를 할당한다. 코드는 `apps/mobile/`과 모바일이 공유하는 `shared/`에 있다.
+Android 패키지는 `com.toris.seniorclub`이다. 앱 버전은 [Expo 설정](apps/mobile/app.json)에서 확인한다. Play는 실제 제출에 사용할 versionCode를 이력보다 높게 할당하고 Xcode Cloud는 Apple 빌드 번호를 별도로 관리한다.
 
 ## 개발과 확인
 
@@ -21,9 +21,11 @@ Android 네이티브 프로젝트를 처음 생성할 때는 앱 패키지에 �
 
 Firebase Analytics의 선택 동의, AdMob의 광고 동의와 개인정보 옵션, Google Play Billing 및 RevenueCat 연동이 있다. 각각의 동작과 확인 범위는 [이용 분석](docs/ANALYTICS.md)과 [수익화](docs/MONETIZATION.md)를 본다. 실제 광고 제공이나 구매·복원 성공은 구현만으로 확인되지 않는다.
 
-## Android 출시
+## Android와 iOS 출시
 
-[Play 출시 안내](docs/PLAY_STORE.md)와 [업로드 인수 문서](docs/PLAY_UPLOAD_HANDOFF.md)가 현재 운영 절차다. `deploy-main.yml`은 CI를 실행하고, 같은 main SHA의 스크린샷 증거 run ID를 수동으로 제공한 경우에만 Android 후보 workflow를 호출한다. 자동 웹/API 배포는 없다. 모든 릴리스 모드에는 사람이 검토한 해당 SHA의 스크린샷 증거, 서명 및 AAB 검증이 필요하다.
+Android는 `main`에서 검증과 촬영용 APK 빌드가 시작된다. 같은 SHA의 실제 스크린샷을 검토해 증거를 발급하면 GitHub Actions가 기존 운영 상태를 확인하고 서명된 Play Production 빌드를 제출한다. [Play 출시 안내](docs/PLAY_STORE.md) · [검토와 복구 절차](docs/PLAY_UPLOAD_HANDOFF.md)
+
+iOS는 공유 `SeniorClub` 스킴과 Xcode Cloud의 `main` 아카이브 경로를 사용한다. 운영용 광고·Apple 상품과 RevenueCat 설정, App Store Connect의 처리 상태와 심사 제출은 따로 확인한다. [iOS 출시 절차](docs/IOS_RELEASE.md)
 
 스토어 대표 이미지의 준비 상태와 검증 방법은 [Play 출시 안내](docs/PLAY_STORE.md)에서 확인한다.
 

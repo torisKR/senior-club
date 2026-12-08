@@ -31,10 +31,14 @@ function scanWaterside(map: MapDef): { shore: FishingSpot[]; docks: FishingSpot[
   return { shore, docks };
 }
 
-const cache = new WeakMap<MapDef, readonly FishingSpot[]>();
+interface FishingMarkers {
+  docks: readonly FishingSpot[];
+  shore: readonly FishingSpot[];
+}
+const cache = new WeakMap<MapDef, FishingMarkers>();
 
 /** 선착장과 서로에게서 가장 먼 물가부터 차례로 고릅니다. 같은 지도면 늘 같은 결과입니다. */
-export function fishingSpots(map: MapDef): readonly FishingSpot[] {
+export function fishingMarkers(map: MapDef): FishingMarkers {
   const cached = cache.get(map);
   if (cached) return cached;
   const { shore, docks } = scanWaterside(map);
@@ -49,6 +53,7 @@ export function fishingSpots(map: MapDef): readonly FishingSpot[] {
     if (!best || (taken.length > 0 && best.distance < MIN_SPOT_GAP)) break;
     chosen.push(best.spot);
   }
-  cache.set(map, chosen);
-  return chosen;
+  const markers = { docks, shore: chosen };
+  cache.set(map, markers);
+  return markers;
 }

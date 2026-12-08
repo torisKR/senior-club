@@ -1,0 +1,67 @@
+name: Android Play screenshot QA
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: ${{ github.repository == 'torisKR/senior-club' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CI: 'true'
+      EXPO_NO_DOTENV: '1'
+      EXPO_PUBLIC_APP_ENV: development
+    steps:
+      - name: Check out exact main push
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9.14.2
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm install --frozen-lockfile
+      - name: Build self-contained release-mode QA APK with the template debug certificate
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export GOOGLE_SERVICES_JSON="$RUNNER_TEMP/senior-club-firebase-qa.json"
+          node scripts/prepare-play-qa-capture.mjs fixture
+          pnpm exec expo prebuild --platform android --clean --no-install
+          cd android
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g'
+      - name: Verify APK and record capture inputs (no review attestations)
+        working-directory: apps/mobile
+        run: node scripts/prepare-play-qa-capture.mjs evidence
+      - name: Preserve exact capture APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-play-qa-${{ github.sha }}
+          path: ${{ runner.temp }}/android-play-qa/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: false
+      - name: Explain next action
+        run: |
+          {
+            printf '### WAITING_EVIDENCE\n\n'
+            printf 'Source %s · APK and capture identity in android-play-qa-%s (14 days).\n\n' "$GITHUB_SHA" "$GITHUB_SHA"
+            printf 'Capture on isolated phone and tablet devices, then have the reviewer follow [the Play handoff](https://github.com/torisKR/senior-club/blob/%s/docs/PLAY_UPLOAD_HANDOFF.md). No Play API was called.\n' "$GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Show QA failure before any Play access
+        if: ${{ failure() }}
+        run: printf '### QA_FAILED\n\nNo production resume can use this main push run. Check the first failed step.\n' >> "$GITHUB_STEP_SUMMARY"

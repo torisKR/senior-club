@@ -62,6 +62,20 @@ export const FX_MANIFEST = {
     "anchorY": 106,
     "durationMs": 1000
   },
+  letter: {
+    "name": "letter",
+    "source": "pickups/collect-burst",
+    "frameWidth": 112,
+    "frameHeight": 96,
+    "columns": 5,
+    "rows": 4,
+    "frames": 17,
+    "fps": 12,
+    "loop": false,
+    "anchorX": 56,
+    "anchorY": 94,
+    "durationMs": 1417
+  },
   match: {
     "name": "match",
     "source": "impacts/hit-spark",

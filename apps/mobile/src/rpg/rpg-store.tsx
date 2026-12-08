@@ -43,10 +43,13 @@ import { accrueOfflineReward, restorePendingReward, type OfflineReward } from '.
 import { getMap, type MapId } from '@/world/maps';
 import { FIELD_VILLAGE_OFFSET } from '@/world/maps/field';
 import { restorePosition, WORLD_VERSION } from '@/world/maps/position';
+import { canRecordLetterWalk } from '@/world/hud/letter-destination';
+import { advanceSlowLetter, normalizeSlowLetter, type LetterEvent, type SlowLetter } from './slow-letter';
 
 /** 생활 활동 한 번의 결과: 새 생활 상태와 도토리·활력·마음 온도 증감 */
 export interface LifeChange {
   life: LifeState;
+  letterEvent?: Extract<LetterEvent, { kind: 'activity' }>;
   acorns?: number;
   vitality?: number;
   warmth?: number;
@@ -89,6 +92,7 @@ export interface RpgPersistedState {
   heartWarmth: number;
   /** 텃밭·낚시·내 집·쉬기·일기 */
   life: LifeState;
+  slowLetter: SlowLetter;
   /** 지금 있는 지도 */
   mapId: MapId;
   /** 좌표계 버전 (WORLD_VERSION) */
@@ -131,14 +135,20 @@ const DEFAULT_STATE: RpgPersistedState = {
   companionId: null,
   heartWarmth: 50,
   life: createLife(),
+  slowLetter: normalizeSlowLetter(null),
   mapId: 'field',
   worldVersion: WORLD_VERSION,
 };
 
 type SaveProtection = 'ready' | 'checking' | 'read_failed' | Exclude<RpgGuardedWriteResult, 'written'>;
 
+/** 버스·한 칸 걷기·저장 복구에만 갱신하는 화면 위치 기준입니다. */
+export type PositionAnchor = { mapId: MapId; x: number; y: number; revision: number };
+type BlockedStepReporter = (mapId: MapId, x: number, y: number) => void;
+
 interface RpgContextValue {
   state: RpgPersistedState;
+  positionAnchor: PositionAnchor;
   settleFreeParkGolfRpg: (qualifiesForQuest: boolean, npc: NpcId, entries: readonly RpgSaveEntry[]) => boolean;
   saveProtection: SaveProtection;
   retrySaveProtection: () => void;
@@ -162,9 +172,9 @@ interface RpgContextValue {
   performStoryAction: (actionId: StoryActionId) => boolean;
   chooseBondEpisode: (npcId: NpcId, episodeId: string, choiceId: string) => void;
   movePlayer: (dx: number, dy: number) => boolean;
-  stepPlayer: (dx: number, dy: number) => 'moved' | 'blocked' | 'save_failed';
+  stepPlayer: (dx: number, dy: number, onBlocked?: BlockedStepReporter) => 'moved' | 'blocked' | 'save_failed';
   /** 자유 이동 중 발밑 칸이 바뀔 때. 저장하지 않습니다(멈출 때 savePosition). */
-  walkTo: (x: number, y: number, sourceMapId: MapId) => boolean;
+  walkTo: (x: number, y: number, sourceMapId: MapId, sourceRevision: number) => boolean;
   /** 지금 위치를 저장합니다. */
   savePosition: () => void;
   /** 버스로 다른 지도에 갑니다. */
@@ -185,6 +195,7 @@ interface RpgContextValue {
   recordGameWithNpc: (npcId: NpcId) => void;
   /** 생활 활동 적용. change 가 null 이면 아무 일도 없습니다. 저장까지 되면 true. */
   applyLife: (change: (current: { life: LifeState; acorns: number }) => LifeChange | null) => boolean;
+  updateSlowLetter: (event: LetterEvent) => boolean;
 }
 
 const RpgContext = createContext<RpgContextValue | null>(null);
@@ -245,6 +256,7 @@ function loadRpgSave(): LoadedRpgSave {
       companionId: typeof saved.companionId === 'string' && (NPC_IDS as readonly string[]).includes(saved.companionId) ? saved.companionId as NpcId : null,
       heartWarmth: typeof saved.heartWarmth === 'number' ? clampWarmth(saved.heartWarmth) : 50,
       life: normalizeLife(saved.life),
+      slowLetter: normalizeSlowLetter(saved.slowLetter),
       ...restorePosition(saved, DEFAULT_STATE.playerPos),
     };
     const needsUpgrade = oldVersion < STORY_SAVE_VERSION;
@@ -285,6 +297,14 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
   const [loaded] = useState(loadRpgSave);
   const [state, setState] = useState(loaded.state);
   const stateRef = useRef(loaded.state);
+  const positionRevision = useRef(0);
+  const [positionAnchor, setPositionAnchor] = useState<PositionAnchor>(() => ({
+    ...loaded.state.playerPos, mapId: loaded.state.mapId, revision: 0,
+  }));
+  const anchorPosition = useCallback(({ mapId, playerPos }: RpgPersistedState) => {
+    positionRevision.current += 1;
+    setPositionAnchor({ ...playerPos, mapId, revision: positionRevision.current });
+  }, []);
   const positionDirty = useRef(false);
   const guard = useRef({ storage: loaded.storage, expectedRaw: loaded.expectedRaw, backup: loaded.backup, migrationRaw: loaded.migrationRaw, readFailed: loaded.protection === 'read_failed' });
   const [saveProtection, setSaveProtection] = useState<SaveProtection>(loaded.protection);
@@ -317,9 +337,12 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     if (!persistGuarded(JSON.stringify(next), entries)) return false;
     stateRef.current = next;
     positionDirty.current = false;
+    if (prev.mapId !== next.mapId || prev.playerPos.x !== next.playerPos.x || prev.playerPos.y !== next.playerPos.y) {
+      anchorPosition(next);
+    }
     setState(next);
     return updated !== current;
-  }, [persistGuarded]);
+  }, [anchorPosition, persistGuarded]);
 
   const retrySaveProtection = useCallback(() => {
     const current = guard.current;
@@ -335,6 +358,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
       };
       stateRef.current = recovered.state;
       positionDirty.current = false;
+      anchorPosition(recovered.state);
       setState(recovered.state);
       if (recovered.migrationRaw !== null && recovered.protection === 'checking') {
         persistGuarded(recovered.migrationRaw);
@@ -347,7 +371,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     // 원본이 달라지지 않았는지 원자적으로 확인하고 실제 쓰기도 다시 시도합니다.
     // 이동 중 메모리에 남아 있던 위치 역시 같은 저장에 포함됩니다.
     updateAndPersist((prev) => ({ ...prev }));
-  }, [persistGuarded, updateAndPersist]);
+  }, [anchorPosition, persistGuarded, updateAndPersist]);
 
   // The exact old bytes, backup read-back, source check and replacement share one SQLite transaction.
   useEffect(() => {
@@ -531,7 +555,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
   }, [updateAndPersist]);
 
   const stepPlayer = useCallback(
-    (dx: number, dy: number) => {
+    (dx: number, dy: number, onBlocked?: BlockedStepReporter) => {
       let moved = false;
       const persisted = updateAndPersist((prev) => {
         const targetX = prev.playerPos.x + dx;
@@ -544,16 +568,21 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
           playerPos: { x: targetX, y: targetY },
         };
       });
-      return persisted && moved ? 'moved' : moved ? 'save_failed' : 'blocked';
+      if (!moved) {
+        const { mapId, playerPos } = stateRef.current;
+        onBlocked?.(mapId, playerPos.x + dx, playerPos.y + dy);
+        return 'blocked';
+      }
+      return persisted ? 'moved' : 'save_failed';
     },
     [updateAndPersist],
   );
 
   const movePlayer = useCallback((dx: number, dy: number) => stepPlayer(dx, dy) === 'moved', [stepPlayer]);
 
-  const walkTo = useCallback((x: number, y: number, sourceMapId: MapId) => {
+  const walkTo = useCallback((x: number, y: number, sourceMapId: MapId, sourceRevision: number) => {
     const prev = stateRef.current;
-    if (prev.mapId !== sourceMapId) return false;
+    if (prev.mapId !== sourceMapId || positionRevision.current !== sourceRevision) return false;
     if (prev.playerPos.x === x && prev.playerPos.y === y) return true;
     if (!canMoveTo(x, y, prev.mapId)) return false;
     // ponytail: 걷는 동안은 메모리만 바꾸고, 다음 저장(멈춤·다른 행동·백그라운드)에 함께 기록됩니다.
@@ -732,6 +761,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           life: next.life,
+          slowLetter: next.letterEvent ? advanceSlowLetter(prev.slowLetter, next.letterEvent) : prev.slowLetter,
           stats: {
             ...prev.stats,
             acorns: Math.max(0, prev.stats.acorns + (next.acorns ?? 0)),
@@ -745,9 +775,16 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
     [updateAndPersist],
   );
 
+  const updateSlowLetter = useCallback((event: LetterEvent) => updateAndPersist((prev) => {
+    if (event.kind === 'activity' && event.outcome.activity === 'walk' && !canRecordLetterWalk(prev.mapId, prev.playerPos)) return prev;
+    const slowLetter = advanceSlowLetter(prev.slowLetter, event);
+    return slowLetter === prev.slowLetter ? prev : { ...prev, slowLetter };
+  }), [updateAndPersist]);
+
   const value = useMemo(
     () => ({
       state,
+      positionAnchor,
       saveProtection,
       retrySaveProtection,
       resolveLegacyStory,
@@ -783,9 +820,11 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
       recordGameWithNpc,
       settleFreeParkGolfRpg,
       applyLife,
+      updateSlowLetter,
     }),
     [
       state,
+      positionAnchor,
       saveProtection,
       retrySaveProtection,
       resolveLegacyStory,
@@ -818,6 +857,7 @@ export function RpgProvider({ children }: { children: React.ReactNode }) {
       recordGameWithNpc,
       settleFreeParkGolfRpg,
       applyLife,
+      updateSlowLetter,
     ],
   );
 

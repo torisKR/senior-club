@@ -8,36 +8,26 @@ import { playSfx } from '@/audio/sound-manager';
 import { AppText, Card, SectionHeader, SeniorButton } from '@/components/ui';
 import { FontWeights, Spacing } from '@/constants/theme';
 import { bondProgress } from '@/rpg/bond-logic';
-import { todayKey } from '@/rpg/daily-reset';
 import { NPC_DISPLAY } from '@/rpg/companion-lines';
 import { portraitFor } from '@/rpg/rpg-sprites';
 import { useRpg } from '@/rpg/rpg-store';
 import { villageStyles as styles } from '@/rpg/village-styles';
-import { forageSpawns, knownPhotoCount, PHOTO_SPOTS } from '../explore';
-import { cropStage, FISH, isForaged } from '../life';
-import { getMap } from '../maps';
 
 const MODE_ICON_PARKGOLF = require('../../../assets/game/rpg/pixel/ui/mode_parkgolf.png');
 const MODE_ICON_ALKKAGI = require('../../../assets/game/rpg/pixel/ui/mode_alkkagi.png');
 const MODE_ICON_SACHEONSEONG = require('../../../assets/game/rpg/pixel/ui/mode_sacheonseong.png');
 const DAILY_SEAL_STAMP = require('../../../assets/game/rpg/ui/ui_daily_seal_stamp_01.png');
+const DIARY_PAGE_SIZE = 7;
 
 /** 오늘의 일과·개근 도장·의뢰·유대 기록·나들이 가방 */
-export function JournalPanel({ onNotice, nowMs }: { onNotice: (text: string) => void; nowMs: number }) {
+export function JournalPanel({ onNotice }: { onNotice: (text: string) => void }) {
   const { state: arcadeState, claimAttendanceStamp } = useArcade();
   const { state, claimQuestReward, heartWarmth, useInventoryItem: applyItem } = useRpg();
   const [questNotice, setQuestNotice] = useState<{ id: string; text: string } | null>(null);
   const [itemNotice, setItemNotice] = useState<{ id: string; text: string } | null>(null);
+  const [visibleDiaryCount, setVisibleDiaryCount] = useState(DIARY_PAGE_SIZE);
+  const diary = [...state.life.diary].sort((a, b) => b.day.localeCompare(a.day));
   const dailyMissions = arcadeState.dailyMissions;
-  const today = todayKey(new Date(nowMs));
-  const readyCrops = state.life.garden.filter((plot) => plot.cropId && cropStage(plot, nowMs) === 2).length;
-  const waterableCrops = state.life.garden.filter((plot) => plot.cropId && cropStage(plot, nowMs) !== 2 && plot.wateredDay !== today).length;
-  const emptyPlots = state.life.garden.filter((plot) => !plot.cropId).length;
-  const fishFound = FISH.filter((fish) => (state.life.fishLog[fish.id] ?? 0) > 0).length;
-  const restedToday = state.life.lastRestDay === today;
-  const map = getMap(state.mapId);
-  const spawns = forageSpawns(map, today);
-  const remainingForage = spawns.filter((spawn) => !isForaged(state.life, today, `${map.id}:${spawn.key}`)).length;
   const missionRows = [
     { key: 'parkgolf', icon: MODE_ICON_PARKGOLF, title: '파크골프', subtitle: '1홀 클리어', done: dailyMissions.parkGolfDone },
     { key: 'alkkagi', icon: MODE_ICON_ALKKAGI, title: '알까기', subtitle: '대국 1승', done: dailyMissions.alkkagiDone },
@@ -52,28 +42,21 @@ export function JournalPanel({ onNotice, nowMs }: { onNotice: (text: string) => 
   return (
     <View style={{ gap: Spacing.md }}>
       <Card style={styles.dailyCard}>
-        <SectionHeader title="오늘의 느긋한 산책" description="마음이 가는 것부터 천천히 해 보세요" />
-        <AppText variant="body" style={{ color: '#24382B' }}>
-          텃밭 · {[
-            readyCrops > 0 ? `수확 ${readyCrops}칸` : '',
-            waterableCrops > 0 ? `물 주기 ${waterableCrops}칸` : '',
-            emptyPlots > 0 ? `빈 밭 ${emptyPlots}칸` : '',
-          ].filter(Boolean).join(' · ') || '작물이 자라고 있어요'}
-        </AppText>
-        <AppText variant="body" style={{ color: '#24382B' }}>
-          낚시 · 발견한 물고기 {fishFound}/{FISH.length}종
-        </AppText>
-        <AppText variant="body" style={{ color: '#24382B' }}>
-          채집 · {spawns.length === 0 ? '숲과 강변, 꽃동산, 바닷가를 둘러보세요' : remainingForage > 0
-            ? `${map.name}에서 오늘 더 찾을 수 있는 선물 ${remainingForage}개`
-            : `${map.name}의 오늘 선물은 모두 주웠어요. 내일 다시 산책해요`}
-        </AppText>
-        <AppText variant="body" style={{ color: '#24382B' }}>
-          사진 · 다녀온 명소 {knownPhotoCount(state.life.photos)}/{PHOTO_SPOTS.length}곳 · 지도에서 위치를 볼 수 있어요
-        </AppText>
-        <AppText variant="body" style={{ color: '#24382B' }}>
-          쉬어 가기 · {restedToday ? '오늘은 쉬는 시간을 가졌어요' : '벤치나 정자에서 잠시 쉬어 보세요'}
-        </AppText>
+        <SectionHeader title="쉼터에서 적은 한 마디" />
+        {diary.length ? (
+          diary.slice(0, visibleDiaryCount).map((entry) => (
+            <View key={entry.day} style={{ gap: Spacing.xs }}>
+              <AppText variant="bodyStrong" style={{ color: '#315B38' }}>{entry.day}</AppText>
+              <AppText variant="body" style={{ color: '#24382B' }}>{entry.text}</AppText>
+            </View>
+          ))
+        ) : (
+          <AppText variant="body" style={{ color: '#24382B' }}>벤치나 정자에서 쉬며 한 마디를 남길 수 있어요.</AppText>
+        )}
+        {diary.length > visibleDiaryCount ? (
+          <SeniorButton label="지난 일지 더 보기" variant="secondary"
+            onPress={() => setVisibleDiaryCount((current) => current + DIARY_PAGE_SIZE)} />
+        ) : null}
       </Card>
       <Card style={styles.dailyCard}>
         <SectionHeader

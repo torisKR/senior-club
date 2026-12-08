@@ -4,6 +4,7 @@ import test from 'node:test';
 const workflow = fs.readFileSync(new URL('../../../.github/workflows/android-play-production.yml', import.meta.url), 'utf8');
 const deploy = fs.readFileSync(new URL('../../../.github/workflows/deploy-main.yml', import.meta.url), 'utf8');
 const internal = fs.readFileSync(new URL('../../../.github/workflows/android-play-internal.yml', import.meta.url), 'utf8');
+const qa = fs.readFileSync(new URL('../../../.github/workflows/android-play-qa.yml', import.meta.url), 'utf8');
 function step(name) {
   const marker = `      - name: ${name}`;
   const start = workflow.indexOf(marker);
@@ -26,6 +27,7 @@ test('manual release defaults to no upload and explicitly opts into published bi
   const dispatch = workflow.slice(workflow.indexOf('  workflow_dispatch:'), workflow.indexOf('\npermissions:'));
   assert.match(dispatch, /binary_update:[\s\S]*?default: false/);
   assert.match(dispatch, /submit_to_play:[\s\S]*?default: false/);
+  assert.match(workflow.slice(0, workflow.indexOf('  workflow_dispatch:')), /submit_to_play:[\s\S]*?default: false/);
   assert.match(deploy, /submit_to_play: false/);
   assert.match(workflow, /SUBMIT_TO_PLAY: \$\{\{ inputs.submit_to_play \}\}/);
 });
@@ -33,9 +35,26 @@ test('manual release defaults to no upload and explicitly opts into published bi
 test('main caller explicitly forwards reviewed evidence with artifact read permission', () => {
   assert.match(deploy, /github\.event_name == 'workflow_dispatch' && inputs\.screenshot_evidence_run_id != ''/);
   assert.match(deploy, /screenshot_evidence_run_id: \$\{\{ inputs.screenshot_evidence_run_id \}\}/);
-  const android = deploy.slice(deploy.indexOf('\n  android:'));
+  const android = deploy.slice(deploy.indexOf('\n  android:'), deploy.indexOf('\n  authorize:'));
   assert.match(android, /permissions:\n      contents: read\n      actions: read/);
   assert.match(android, /submit_to_play: false/);
+  assert.doesNotMatch(android, /submit_to_play: true/);
+});
+
+test('main push only runs CI and no-credential capture APK; only the issuer completion can auto-submit', () => {
+  const qualify = deploy.slice(deploy.indexOf('\n  authorize:'), deploy.indexOf('\n  resume:'));
+  const resume = deploy.slice(deploy.indexOf('\n  resume:'));
+  assert.match(deploy, /workflow_run:\n    workflows: \[Android Play reviewed screenshot evidence\]\n    types: \[completed\]\n    branches: \[main\]/);
+  assert.match(deploy, /qa:[\s\S]*?needs: \[quality\][\s\S]*?github.event_name == 'push'[\s\S]*?android-play-qa.yml/);
+  assert.match(qualify, /authorize-play-resume.py authorize/);
+  assert.match(qualify, /ref: \$\{\{ github.sha \}\}/);
+  assert.doesNotMatch(qualify + qa, /secrets[.:]|environment:|androidpublisher|direct-play-release.py|head_sha/);
+  assert.match(qa, /assembleRelease/);
+  assert.match(qa, /name: android-play-qa-\$\{\{ github.sha \}\}/);
+  assert.match(resume, /needs: \[authorize\]/);
+  assert.match(resume, /ci_run_id: \$\{\{ needs.authorize.outputs.ci_run_id \}\}/);
+  assert.match(resume, /screenshot_evidence_run_id: \$\{\{ needs.authorize.outputs.issuer_run_id \}\}/);
+  assert.match(resume, /submit_to_play: true/);
 });
 
 test('internal caller requires and forwards exact screenshot evidence with artifact read permission', () => {
@@ -71,7 +90,7 @@ test('all release modes consume exact issuer evidence before preflight and Play 
   const receive = step('Receive exact reviewed screenshot evidence');
   const preflight = step('Run production release preflight with final screenshot evidence');
   assert.doesNotMatch(receive + preflight, /^        if:/m);
-  assert.match(receive, /SCREENSHOT_EVIDENCE_RUN_ID: \$\{\{ inputs.screenshot_evidence_run_id \}\}/);
+  assert.match(workflow, /SCREENSHOT_EVIDENCE_RUN_ID: \$\{\{ inputs.screenshot_evidence_run_id \}\}/);
   assert.match(receive, /python3 -B .github\/scripts\/download-play-screenshot-evidence.py/);
   assert.match(preflight, /FINAL_SCREENSHOT_MANIFEST: \$\{\{ steps.screenshot_evidence.outputs.manifest \}\}/);
   assert.match(preflight, /steps.screenshot_evidence.outputs.provenance/);
@@ -80,6 +99,9 @@ test('all release modes consume exact issuer evidence before preflight and Play 
   const playEdit = workflow.indexOf('      - name: Allocate versionCode from Play history');
   assert.ok(workflow.indexOf(receive) < workflow.indexOf(preflight));
   assert.ok(workflow.indexOf(preflight) < playEdit);
+  assert.ok(workflow.indexOf(receive) < workflow.indexOf('${{ secrets.'));
+  assert.match(step('Verify Play service account'), /if: \$\{\{ env.SUBMIT_TO_PLAY == 'true' \}\}/);
+  assert.match(step('Recheck trusted source before using release credentials'), /authorize-play-resume.py current/);
   assert.match(step('Check out repository'), /persist-credentials: false/);
 });
 test('bounded native build uses the upload keystore and signing identity is verified on the exact AAB', () => {
@@ -104,4 +126,13 @@ test('signing is fail closed, secrets cleaned and only exact AAB evidence retain
   assert.match(step('Remove temporary release configuration'), /always\(\)/);
   assert.match(step('Remove temporary release configuration'), /upload.keystore/);
   assert.match(step('Remove temporary release configuration'), /senior-club-play-service-account.json/);
+});
+
+test('only exact upload intent can cross the serialized upload boundary', () => {
+  const mark = step('Preserve non-overwritable upload intent before any bundle upload');
+  assert.match(mark, /android-play-upload-intent-\$\{\{ env.PLAY_TRACK \}\}-\$\{\{ github.sha \}\}/);
+  assert.match(mark, /overwrite: false/);
+  assert.match(mark, /if-no-files-found: error/);
+  assert.match(workflow, /group: android-play-release\n  cancel-in-progress: false/);
+  assert.ok(workflow.indexOf(mark) < workflow.indexOf(step('Submit exact validated artifact to Play')));
 });

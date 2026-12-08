@@ -5,7 +5,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { PixelRadius } from '@/components/game/pixel-theme';
 import { useCosmeticBilling } from '@/billing/CosmeticBillingProvider';
 import { COSMETIC_PRODUCTS, type CosmeticProduct } from '@/billing/cosmetic-products';
-import { describeFailure } from '@/billing/purchase-copy';
+import { describeFailure, purchaseStoreName } from '@/billing/purchase-copy';
 import { AppText, Card, SectionHeader, SeniorButton } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 
@@ -23,7 +23,8 @@ export function CosmeticShop() {
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  if (Platform.OS !== 'android') return null;
+  const store = purchaseStoreName(Platform.OS);
+  if (!store) return null;
 
   function equip(product: CosmeticProduct) {
     if (product.slot === 'putter') equipSkin('putter', product.skin);
@@ -100,7 +101,7 @@ export function CosmeticShop() {
                 label={busy === product.id ? '진행 중…' : item.price ? `구매하기 · ${item.price}` : item.priceLoaded ? '상품을 불러올 수 없어요' : '가격 확인 중…'}
                 disabled={!!busy || !item.ready || !item.price}
                 onPress={() => void purchase(product)}
-                accessibilityHint={`${product.name}을 Google Play에서 한 번 구매합니다`}
+                accessibilityHint={`${product.name}을 ${store}에서 한 번 구매합니다`}
               />
             )}
             {!item.owned && item.priceLoaded && !item.price ? (

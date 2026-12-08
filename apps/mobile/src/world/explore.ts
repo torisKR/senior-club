@@ -1,17 +1,17 @@
 /**
  * 탐험 거리: 날마다 자리가 바뀌는 채집물, 사진 명소, 도감 목록. 순수 함수만 둡니다.
  */
-import { CROP_IDS, CROPS, FISH, type CropId, type FishId } from './life';
+import { CROP_IDS, CROPS, FISH, FISHING_WATER_NAMES, type CropId, type FishId } from './life';
 import { regionName } from './maps';
 import type { MapDef, MapId } from './maps/map-types';
 import { isWalkable, mapHeight, mapWidth, tileAt } from './maps/tiles';
 
-export type ForageId = 'mushroom' | 'pinecone' | 'chestnut' | 'pebble' | 'watercress' | 'dandelion' | 'violet' | 'clover';
+export type ForageId = 'mushroom' | 'pinecone' | 'chestnut' | 'pebble' | 'watercress' | 'dandelion' | 'violet' | 'clover' | 'scallop_shell' | 'turban_shell';
 export type ItemId = CropId | FishId | ForageId;
 
 type ForageRegion = '숲 산책로' | '강변' | '꽃동산 언덕' | '솔숲 산길' | '산마루' | '산골 계곡' | '장터 뒤뜰';
 
-export const FORAGE: Record<ForageId, { name: string; region: ForageRegion; weight: number; acorns: number }> = {
+export const FORAGE: Record<ForageId, { name: string; region: ForageRegion | '바닷가 모래밭'; weight: number; acorns: number }> = {
   mushroom: { name: '표고버섯', region: '숲 산책로', weight: 4, acorns: 12 },
   pinecone: { name: '솔방울', region: '숲 산책로', weight: 5, acorns: 4 },
   chestnut: { name: '산밤', region: '숲 산책로', weight: 3, acorns: 10 },
@@ -20,8 +20,11 @@ export const FORAGE: Record<ForageId, { name: string; region: ForageRegion; weig
   dandelion: { name: '민들레', region: '꽃동산 언덕', weight: 5, acorns: 5 },
   violet: { name: '제비꽃', region: '꽃동산 언덕', weight: 4, acorns: 6 },
   clover: { name: '네잎클로버', region: '꽃동산 언덕', weight: 1, acorns: 40 },
+  scallop_shell: { name: '분홍 조개껍데기', region: '바닷가 모래밭', weight: 4, acorns: 8 },
+  turban_shell: { name: '소라껍데기', region: '바닷가 모래밭', weight: 1, acorns: 18 },
 };
 export const FORAGE_IDS = Object.keys(FORAGE) as ForageId[];
+const BEACH_FINDS: readonly ForageId[] = ['pebble', 'scallop_shell', 'turban_shell'];
 
 /**
  * 지역마다 하루에 나오는 채집물 수와 놓이는 바닥.
@@ -105,9 +108,12 @@ export function forageSpawns(map: MapDef, day: string): ForageSpawn[] {
     }
   }
   if (map.id === 'seaside') {
+    // 물건 선택을 별도 난수로 계산해 같은 날짜의 기존 해변 좌표와 채집 기록을 유지합니다.
+    const findRand = seeded(`${cacheKey}:beach-finds`);
     for (let i = 0; i < 6 && beach.length; i += 1) {
       const [spot] = beach.splice(Math.floor(rand() * beach.length), 1);
-      spawns.push({ key: `${spot.x},${spot.y}`, x: spot.x, y: spot.y, itemId: 'pebble' });
+      const itemId = i === 0 ? 'scallop_shell' : pickWeighted(findRand, BEACH_FINDS);
+      spawns.push({ key: `${spot.x},${spot.y}`, x: spot.x, y: spot.y, itemId });
     }
   }
   if (spawnCache.size > 8) spawnCache.clear();
@@ -150,7 +156,10 @@ export interface DexEntry { id: ItemId; kind: DexKind; name: string; hint: strin
 
 /** 도감 칸 순서: 물고기 → 작물 → 채집물 */
 export const DEX: readonly DexEntry[] = [
-  ...FISH.map((fish) => ({ id: fish.id, kind: 'fish' as const, name: fish.name, hint: '연못·강에서 낚시' })),
+  ...FISH.map((fish) => ({
+    id: fish.id, kind: 'fish' as const, name: fish.name,
+    hint: `${fish.waters.map((water) => FISHING_WATER_NAMES[water]).join(' · ')}에서 낚시`,
+  })),
   ...CROP_IDS.map((id) => ({ id, kind: 'crop' as const, name: CROPS[id].name, hint: '내 텃밭에서 수확' })),
   ...FORAGE_IDS.map((id) => ({ id, kind: 'forage' as const, name: FORAGE[id].name, hint: id === 'pebble' ? '강변·바닷가에서 줍기' : `${FORAGE[id].region}에서 줍기` })),
 ];

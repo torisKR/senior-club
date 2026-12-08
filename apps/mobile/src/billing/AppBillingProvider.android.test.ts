@@ -22,6 +22,9 @@ vi.mock('react-native', () => ({
   },
 }));
 vi.mock('./expo-iap-billing', () => ({ createExpoIapBilling: () => state.billing }));
+vi.mock('./storekit-billing', () => ({
+  createStoreKitBilling: () => { throw new Error('Android must not use StoreKit'); },
+}));
 vi.mock('./plus-token-store', () => ({
   createPlusTokenStore: () => ({ get: async () => null, set: async () => undefined, clear: async () => undefined }),
   createCosmeticTokenStore: () => ({ get: async () => null, set: async () => undefined, clear: async () => undefined }),

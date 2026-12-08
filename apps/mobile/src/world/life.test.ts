@@ -8,6 +8,8 @@ import {
   cropStage,
   FISH,
   FISH_CATCH_WINDOW_MS,
+  FISHING_WATER_NAMES,
+  fishInWater,
   harvestPlot,
   houseComfort,
   isCatchInTime,
@@ -52,11 +54,25 @@ describe('garden', () => {
 });
 
 describe('fishing', () => {
-  it('picks every fish across the random range, rare golden carp last', () => {
+  it('uses each local pool and keeps the rare golden carp in Cheongsol', () => {
     expect(rollFish(0).id).toBe('minnow');
     expect(rollFish(0.9999).id).toBe('golden');
-    const seen = new Set(Array.from({ length: 100 }, (_, i) => rollFish(i / 100).id));
-    expect(seen.size).toBe(FISH.length);
+    expect(rollFish(0.9999, 'stream').id).toBe('mandarin');
+    expect(rollFish(0, 'sea').id).toBe('goby');
+    expect(rollFish(0.9999, 'sea').id).toBe('rockfish');
+    const allSpecies = new Set<string>();
+    for (const water of Object.keys(FISHING_WATER_NAMES) as (keyof typeof FISHING_WATER_NAMES)[]) {
+      const seen = new Set(Array.from({ length: 100 }, (_, i) => rollFish(i / 100, water).id));
+      expect(seen).toEqual(new Set(fishInWater(water).map((fish) => fish.id)));
+      seen.forEach((id) => allSpecies.add(id));
+    }
+    expect(allSpecies.size).toBe(FISH.length);
+  });
+
+  it('keeps older discoveries and coastal catches when a life save is opened again', () => {
+    const saved = normalizeLife({ fishLog: { golden: 2, mandarin: 3, goby: 4, rockfish: 1 }, items: { goby: 4 } });
+    expect(saved.fishLog).toEqual({ golden: 2, mandarin: 3, goby: 4, rockfish: 1 });
+    expect(saved.items.goby).toBe(4);
   });
 
   it('waits 2 to 6 seconds for a bite', () => {

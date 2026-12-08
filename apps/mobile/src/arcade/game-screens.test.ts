@@ -8,6 +8,7 @@ import { createSeededRandom } from './alkkagi-ai';
 import { shotToward } from './alkkagi-physics';
 import { resolveAlkkagiTurn } from './alkkagi-turn';
 import { buttonShot, rollParkGolfShot, shotFromDrag } from './park-golf-physics';
+import { MAX_SACHEONSEONG_STAGE } from './round-save';
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -157,7 +158,7 @@ vi.mock('react-native', () => ({
     ref?: React.Ref<HTMLButtonElement>; children?: ReactNode; testID?: string; onPress?: () => void; accessibilityLabel?: string;
     accessibilityState?: { selected?: boolean }; disabled?: boolean; style?: unknown;
   }) => createElement('button', {
-    'data-testid': testID, 'data-style': JSON.stringify(style), 'aria-label': accessibilityLabel,
+    'data-testid': testID, 'data-style': JSON.stringify(typeof style === 'function' ? style({ pressed: false }) : style), 'aria-label': accessibilityLabel,
     'aria-pressed': accessibilityState?.selected, disabled, onClick: onPress,
     ref: typeof ref === 'function' ? (node: HTMLButtonElement | null) => ref(measuredNode(
       node, testID?.startsWith('sacheonseong-tile-') ? 'tile' : undefined,
@@ -210,7 +211,6 @@ vi.mock('@/audio/sound-manager', () => ({ playSfx: vi.fn() }));
 vi.mock('@/hooks/use-app-state', () => ({ useAppState: () => ({ largeTextEnabled: mocks.textLayout.large }) }));
 vi.mock('@/fx/pixel-fx', () => ({ PixelFx: () => null }));
 vi.mock('@/fx/use-reduce-motion', () => ({ useReduceMotion: () => mocks.animation.reduceMotion }));
-vi.mock('@/fx/fx-manifest', () => ({ FX_MANIFEST: { impact: { frameWidth: 10, frameHeight: 10 } } }));
 vi.mock('@/rpg/companion-coach', () => ({ CompanionCoach: () => null }));
 vi.mock('@/rpg/companion-lines', () => ({ GAME_COACH: { parkgolf: 'captain', alkkagi: 'choi', sacheonseong: 'tea' } }));
 vi.mock('@/rpg/rpg-store', () => ({ useRpg: () => mocks.rpg }));
@@ -349,7 +349,7 @@ describe('arcade screens', () => {
     expect(mocks.arcade.retrySave).toHaveBeenCalledOnce();
   });
   it.each([
-    ['golf', 'ParkGolfArcadeScreen', 'parkgolf-power-2', '가까운 그린 정밀 퍼팅', '현재 홀'],
+    ['golf', 'ParkGolfArcadeScreen', 'parkgolf-power-2', '힘마다 예상 결과를 보고 고르세요', '현재 홀'],
     ['alkkagi', 'AlkkagiBoardScreen', 'alkkagi-power-strong', '힘 80% · 가까운 돌 밀어내기', '나 (흑석 ★)'],
   ] as const)('keeps %s power descriptions readable and stacks controls for larger text', async (_, screen, selectedId, description, scoreLabel) => {
     Object.assign(mocks.textLayout, { width: 320, fontScale: 2, large: true });
@@ -395,13 +395,21 @@ describe('arcade screens', () => {
     expect(rowStyle[1]).toMatchObject({ flexDirection: 'column' });
     await press('btn-sacheonseong-hint');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid^="sacheonseong-match-end-"]')).toBeNull();
   });
 
   it('preserves a golf round on reselect, confirms switching, and plays the displayed preview', async () => {
     await render(screens.ParkGolfArcadeScreen);
     const hole = PARK_GOLF_HOLES[0];
     const preview = rollParkGolfShot(hole, hole.tee, buttonShot(hole, hole.tee, 0, 2));
-    expect(container.textContent).toContain(`점선 예상: 홀컵까지 ${preview.distanceToCup}m`);
+    expect(container.textContent).toContain(`예상 정지 위치에서 홀컵까지 ${preview.distanceToCup}m`);
+    for (const power of [1, 2, 3] as const) {
+      const result = rollParkGolfShot(hole, hole.tee, buttonShot(hole, hole.tee, 0, power));
+      const option = container.querySelector(`[data-testid="parkgolf-power-${power}"]`)!;
+      expect(option.getAttribute('aria-label')).toContain(result.holed ? '예상 홀인' : `예상 ${result.distanceToCup}m 남음`);
+    }
+    const stopStyle = JSON.parse(container.querySelector('[data-testid="parkgolf-predicted-stop"]')!.getAttribute('data-style')!);
+    expect(stopStyle[1]).toEqual({ left: `${preview.finalPos.x}%`, top: `${preview.finalPos.y}%` });
     const bunkerStyle = JSON.parse(container.querySelector('[data-testid="parkgolf-bunker"]')!.getAttribute('data-style')!);
     const cupStyle = JSON.parse(container.querySelector('[data-testid="parkgolf-cup"]')!.getAttribute('data-style')!);
     expect(bunkerStyle[1]).toEqual({ left: '56%', top: '33%', width: '24%', height: '30%' });
@@ -575,11 +583,15 @@ describe('arcade screens', () => {
     expect(pan.onStartShouldSetPanResponder(farFromBall, { dx: 0, dy: 0 })).toBe(false);
     expect(pan.onMoveShouldSetPanResponder).toBeUndefined();
     expect(pan.onStartShouldSetPanResponder(onBall, { dx: 0, dy: 0 })).toBe(true);
-    expect(container.querySelector('[data-testid="parkgolf-grab-ring"]')).not.toBeNull();
+    const ringStyle = JSON.parse(container.querySelector('[data-testid="parkgolf-grab-ring"]')!.getAttribute('data-style')!);
+    expect(ringStyle[0]).toMatchObject({ width: '40%', height: '40%' });
+    expect(ringStyle[1]).toEqual({ left: '30%', top: '64%' });
 
     // 길게 당겼다가 공 쪽으로 되돌려 놓으면 취소되고 타수가 늘지 않습니다.
     await act(async () => { pan.onPanResponderGrant(onBall, { dx: 0, dy: 0 }); pan.onPanResponderMove(onBall, { dx: 0, dy: 60 }); });
-    expect(container.querySelector('[data-testid="parkgolf-power-gauge"]')!.textContent).toContain('힘');
+    const powerGauge = container.querySelector('[data-testid="parkgolf-power-gauge"]')!;
+    expect(powerGauge.textContent).toContain('힘');
+    expect(powerGauge.previousElementSibling?.getAttribute('data-testid')).toBe('parkgolf-board');
     await act(async () => pan.onPanResponderMove(onBall, { dx: 0, dy: 4 }));
     expect(container.querySelector('[data-testid="parkgolf-power-gauge"]')!.textContent).toContain('놓으면 취소');
     await act(async () => pan.onPanResponderRelease(onBall, { dx: 0, dy: 4 }));
@@ -669,12 +681,9 @@ describe('arcade screens', () => {
   it('plays a real button flick with the same physics, names knocked-out stones and announces 일석이조', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(4242);
     const round = alkkagiRound({ p1: [50, 44], a1: [50, 20], a2: [56, 14], a3: [12, 50] });
-    // 버튼 조작은 같은 난수로 ±3° 안에서 조금 흔들린 뒤 같은 물리로 계산됩니다.
-    const random = createSeededRandom(4242);
-    const straight = shotToward(round.stones[0], round.stones[5], 1);
-    const wobble = ((random() * 2 - 1) * 3 * Math.PI) / 180;
-    const shot = { ...straight, vx: straight.vx * Math.cos(wobble) - straight.vy * Math.sin(wobble), vy: straight.vx * Math.sin(wobble) + straight.vy * Math.cos(wobble) };
-    const expected = resolveAlkkagiTurn(round.stones, shot, 0, random);
+    // 버튼으로 튕기는 방향은 선택한 돌을 향하고, 상대 응수에만 난수를 씁니다.
+    const shot = shotToward(round.stones[0], round.stones[5], 1);
+    const expected = resolveAlkkagiTurn(round.stones, shot, 0, createSeededRandom(4242));
     expect([...expected.knockedOutByMe].sort()).toEqual(['a1', 'a2']);
     expect(expected.aiShooterId).toBe('a3');
     mocks.values.set('senior_club_alkkagi_round_v1', JSON.stringify(round));
@@ -682,6 +691,7 @@ describe('arcade screens', () => {
     expect(container.querySelector('[data-testid="alkkagi-aim-dot-0"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="alkkagi-aim-ghost"]')).not.toBeNull(); // 처음 부딪힐 자리
     expect(container.querySelector('[data-testid="alkkagi-aim-push-2"]')).not.toBeNull(); // 맞은 돌이 밀릴 방향
+    expect(container.textContent).toContain('상대 백석 ◎1에 먼저 닿을 수 있어요.');
     await press('btn-alkkagi-flick');
     expect(container.textContent).toContain('상대 돌 ◎1, ◎2 장외');
     expect(container.textContent).toContain('18급 박 회원이 ◎3을 튕겼어요');
@@ -702,8 +712,10 @@ describe('arcade screens', () => {
     expect(main.getAttribute('data-scroll-enabled')).toBe('true');
     await dragStone([52, 62], [0, 36]);
     expect(main.getAttribute('data-scroll-enabled')).toBe('false'); // 끄는 동안 화면이 같이 밀리지 않습니다
-    expect(container.querySelector('[data-testid="alkkagi-drag-power"]')!.textContent).toBe('힘 100% · 놓으면 튕겨요');
-    expect(container.querySelector('[data-testid="alkkagi-aim-dot-6"]')).not.toBeNull();
+    const powerBadge = container.querySelector('[data-testid="alkkagi-drag-power"]')!;
+    expect(powerBadge.textContent).toContain('힘 100% · 놓으면 튕겨요');
+    expect(powerBadge.previousElementSibling?.getAttribute('data-testid')).toBe('alkkagi-board');
+    expect(container.querySelector('[data-testid="alkkagi-aim-dot-2"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="alkkagi-pull-handle"]')).not.toBeNull();
     await act(async () => mocks.gesture.handlers!.onPanResponderRelease());
     expect(main.getAttribute('data-scroll-enabled')).toBe('true');
@@ -801,8 +813,9 @@ describe('arcade screens', () => {
   it('clears stale selection for hints and draws the actual path while preserving selectable states', async () => {
     await render(screens.SacheonseongTileScreen);
     const tileStyle = JSON.parse(container.querySelector('[data-testid="sacheonseong-tile-0-0"]')!.getAttribute('data-style')!);
-    expect(tileStyle[0].width).toBeGreaterThanOrEqual(48);
-    expect(tileStyle[0].height).toBeGreaterThanOrEqual(48);
+    const resolvedStyle = Object.assign({}, ...tileStyle);
+    expect(resolvedStyle.width).toBeGreaterThanOrEqual(48);
+    expect(resolvedStyle.height ?? resolvedStyle.minHeight).toBeGreaterThanOrEqual(48);
     await press('sacheonseong-tile-0-2');
     expect(container.querySelector('[data-testid="sacheonseong-tile-0-2"]')?.getAttribute('aria-pressed')).toBe('true');
     await press('btn-sacheonseong-hint');
@@ -886,6 +899,8 @@ describe('arcade screens', () => {
       expect(mocks.a11y.announce).not.toHaveBeenCalled();
       expect(mocks.a11y.horizontalScrollTo).not.toHaveBeenCalled();
       expect(container.querySelector('[data-testid="sacheonseong-match-path"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="sacheonseong-match-end-0-0"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="sacheonseong-match-end-0-1"]')).not.toBeNull();
       const round = saved(tileRoundKey);
       expect(round.combo).toBe(1);
       expect(round.board.flat().filter((cell: { motifId: string | null }) => cell.motifId)).toHaveLength(22);
@@ -938,7 +953,7 @@ describe('arcade screens', () => {
     });
 
     it.each([
-      [undefined, '다음 스테이지 대국 시작하기'],
+      [undefined, '제2국 시작하기'],
       ['chapter_3', '이야기 도전 다시 하기'],
     ])('exposes one completion summary and the next action in chapter %s', async (chapter, nextAction) => {
       mocks.a11y.primary = 'complete';
@@ -997,10 +1012,11 @@ describe('arcade screens', () => {
 
   it.each([true, false])('preserves a visible result and only scrolls for a measured tile with reader %s', async (screenReader) => {
     vi.useFakeTimers();
-    Object.assign(mocks.a11y, { screenReader, primary: 'tile', primaryTop: 20, horizontalOffset: 200 });
+    Object.assign(mocks.textLayout, { width: 320, large: true });
+    Object.assign(mocks.a11y, { screenReader, primary: 'tile', primaryTop: 20, horizontalOffset: 72 });
     await render(screens.SacheonseongTileScreen);
-    await press('sacheonseong-tile-0-0');
-    await press('sacheonseong-tile-0-1');
+    await press('sacheonseong-tile-0-4');
+    await press('sacheonseong-tile-0-5');
     await flushFocus();
     expect(mocks.a11y.sendFocus).toHaveBeenCalledTimes(screenReader ? 1 : 0);
     expect(mocks.a11y.horizontalScrollTo).toHaveBeenCalledTimes(screenReader ? 1 : 0);
@@ -1082,7 +1098,7 @@ describe('arcade screens', () => {
   });
 
   it.each([
-    [undefined, '다음 스테이지 대국 시작하기'],
+    [undefined, '제2국 시작하기'],
     ['chapter_3', '이야기 도전 다시 하기'],
   ])('focuses the completion card once and keeps the next action for chapter %s', async (chapter, nextAction) => {
     vi.useFakeTimers();
@@ -1106,7 +1122,7 @@ describe('arcade screens', () => {
   });
 
   it.each([
-    [undefined, '다음 스테이지 대국 시작하기'],
+    [undefined, '제2국 시작하기'],
     ['chapter_3', '이야기 도전 다시 하기'],
   ])('conveys completion and the next action once when card measurement fails for chapter %s', async (chapter, nextAction) => {
     vi.useFakeTimers();
@@ -1146,6 +1162,22 @@ describe('arcade screens', () => {
     );
     await press('btn-sacheonseong-hint');
     expect(container.querySelector('[data-testid="sacheonseong-path-segment-0"]')).not.toBeNull();
+  });
+
+  it.each([
+    { stageNum: 2, replay: 'btn-sacheonseong-replay-stage' },
+    { stageNum: MAX_SACHEONSEONG_STAGE, replay: 'btn-sacheonseong-next' },
+  ])('replays stage $stageNum from a restored result without rewarding it again', async ({ stageNum, replay }) => {
+    const deal = createSacheonseongDeal(stageNum).board;
+    const empty = deal.map((row) => row.map((cell) => ({ ...cell, motifId: null })));
+    mocks.values.set(tileRoundKey, JSON.stringify({ stageNum, board: empty, combo: 12, maxCombo: 12, statusMessage: '완료' }));
+
+    await render(screens.SacheonseongTileScreen);
+    expect(container.querySelector(`[data-testid="${replay}"]`)?.textContent).toBe(`제${stageNum}국 다시 하기`);
+    await press(replay);
+
+    expect(saved(tileRoundKey)).toMatchObject({ stageNum, board: deal, combo: 0, maxCombo: 0 });
+    expect(mocks.arcade.recordSacheonseongClear).not.toHaveBeenCalled();
   });
 
   it('shows the shuffle icon and button text when reopening a saved board', async () => {
@@ -1241,6 +1273,9 @@ describe('arcade screens', () => {
     mocks.values.set('senior_club_golf_round_v1', JSON.stringify(round));
     await render(screens.ParkGolfArcadeScreen);
     expect(container.textContent).toContain('기존 홀인 결과');
+    const effect = container.querySelector('[data-testid="parkgolf-hole-in-effect"]')!;
+    expect(JSON.parse(effect.getAttribute('data-style')!)[1]).toEqual({ left: `${hole.cup.x}%`, top: `${hole.cup.y}%` });
+    expect(container.querySelector('[data-testid="parkgolf-ball"]')).toBeNull();
     expect(saved('senior_club_golf_round_v1')).toEqual(round);
     expect(mocks.arcade.recordParkGolfClear).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="btn-parkgolf-replay-hole"]')).not.toBeNull();

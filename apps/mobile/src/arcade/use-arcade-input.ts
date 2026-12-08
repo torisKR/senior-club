@@ -33,5 +33,5 @@ export function useArcadeInput(game: 'parkgolf' | 'alkkagi') {
       setSaveFailed(true);
     }
   };
-  return { mode: choice ?? (screenReader ? 'button' : 'drag'), choose, saveFailed };
+  return { mode: choice ?? (screenReader ? 'button' : 'drag'), choose, saveFailed, screenReader };
 }

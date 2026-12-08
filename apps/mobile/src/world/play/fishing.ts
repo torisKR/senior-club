@@ -2,7 +2,8 @@
  * 낚시 놀이의 판정과 상태 전이: 찌 던지기 → 입질 → 챔질 → 릴 감기. 순수 함수만 둡니다.
  * 시간은 화면이 넘겨 주는 경과 시간(dtMs)으로만 흐르므로, 화면이 멈추면 낚시도 멈춥니다.
  */
-import { FISH, FISH_CATCH_WINDOW_MS, rollBiteDelayMs, type FishId } from '../life';
+import { FISH, FISH_CATCH_WINDOW_MS, fishInWater, rollBiteDelayMs, type FishId, type FishingWater } from '../life';
+import type { MapId } from '../maps/map-types';
 
 /** 물 위의 자리. 가로·세로 모두 0~1. */
 export interface Point { x: number; y: number }
@@ -17,7 +18,7 @@ export interface ReelProfile {
 
 export type FishingState =
   | { phase: 'aim'; clockMs: number }
-  | { phase: 'wait'; clockMs: number; cast: Point; biteInMs: number }
+  | { phase: 'wait'; clockMs: number; cast: Point; castAtMs: number; biteInMs: number }
   | { phase: 'bite'; clockMs: number; cast: Point; windowLeftMs: number }
   | {
       phase: 'reel'; clockMs: number; cast: Point; fishId: FishId; profile: ReelProfile;
@@ -46,17 +47,36 @@ const TIGHT_SIGNAL = 0.85;
 const NEAR_SHADOW_REACH = 0.5;
 const NEAR_SHADOW_SPEEDUP = 0.6;
 
-/** 물고기 그림자가 도는 길. 화면 밖으로 나가지 않는 느린 8자·타원입니다. */
-const SHADOW_PATHS = [
-  { cx: 0.3, cy: 0.34, rx: 0.2, ry: 0.14, periodMs: 11_000, offset: 0 },
-  { cx: 0.68, cy: 0.56, rx: 0.22, ry: 0.18, periodMs: 14_000, offset: 0.4 },
-  { cx: 0.45, cy: 0.74, rx: 0.3, ry: 0.1, periodMs: 17_000, offset: 0.75 },
-] as const;
+/** 물 밖의 바위·모래가 아니라 각 그림의 물 위에 찌가 놓입니다. */
+const WATER_BOUNDS = {
+  pond: { left: 0.08, right: 0.92, top: 0.12, bottom: 0.82 },
+  stream: { left: 0.22, right: 0.78, top: 0.12, bottom: 0.8 },
+  sea: { left: 0.12, right: 0.88, top: 0.12, bottom: 0.8 },
+} as const;
+
+/** 연못의 느린 8자, 계곡 물길의 좁고 긴 움직임, 바다의 넓은 횡이동. */
+const SHADOW_PATHS = {
+  pond: [
+    { cx: 0.3, cy: 0.34, rx: 0.2, ry: 0.14, periodMs: 11_000, offset: 0 },
+    { cx: 0.68, cy: 0.56, rx: 0.22, ry: 0.18, periodMs: 14_000, offset: 0.4 },
+    { cx: 0.45, cy: 0.7, rx: 0.3, ry: 0.1, periodMs: 17_000, offset: 0.75 },
+  ],
+  stream: [
+    { cx: 0.4, cy: 0.4, rx: 0.09, ry: 0.24, periodMs: 9800, offset: 0 },
+    { cx: 0.61, cy: 0.52, rx: 0.1, ry: 0.24, periodMs: 12_000, offset: 0.3 },
+    { cx: 0.5, cy: 0.55, rx: 0.06, ry: 0.18, periodMs: 13_400, offset: 0.65 },
+  ],
+  sea: [
+    { cx: 0.45, cy: 0.26, rx: 0.3, ry: 0.08, periodMs: 13_000, offset: 0.15 },
+    { cx: 0.6, cy: 0.46, rx: 0.27, ry: 0.12, periodMs: 16_000, offset: 0.5 },
+    { cx: 0.41, cy: 0.63, rx: 0.26, ry: 0.09, periodMs: 19_000, offset: 0.88 },
+  ],
+} as const;
 
 const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1);
 
-export function shadowPositions(clockMs: number): FishShadow[] {
-  return SHADOW_PATHS.map((path) => {
+export function shadowPositions(clockMs: number, water: FishingWater = 'pond'): FishShadow[] {
+  return SHADOW_PATHS[water].map((path) => {
     const angle = 2 * Math.PI * (clockMs / path.periodMs + path.offset);
     return {
       x: path.cx + path.rx * Math.cos(angle),
@@ -64,6 +84,21 @@ export function shadowPositions(clockMs: number): FishShadow[] {
       facingLeft: Math.sin(angle) > 0,
     };
   });
+}
+
+function waterPoint(point: Point, water: FishingWater): Point {
+  const bounds = WATER_BOUNDS[water];
+  return {
+    x: Math.max(bounds.left, Math.min(bounds.right, point.x)),
+    y: Math.max(bounds.top, Math.min(bounds.bottom, point.y)),
+  };
+}
+
+export function driftingBobber(cast: Point, elapsedMs: number, water: FishingWater): Point {
+  const seconds = Math.max(0, elapsedMs) / 1000;
+  if (water === 'stream') return waterPoint({ x: cast.x + 0.012 * Math.sin(seconds * 2), y: cast.y + Math.min(seconds * 0.027, 0.13) }, water);
+  if (water === 'sea') return waterPoint({ x: cast.x + 0.026 * Math.sin(seconds * 2.8), y: cast.y + 0.046 * Math.sin(seconds * 2) }, water);
+  return waterPoint({ x: cast.x + 0.008 * Math.sin(seconds * 1.8), y: cast.y + 0.01 * Math.sin(seconds * 2.3) }, water);
 }
 
 /** 가장 가까운 그림자와 가까울수록 입질이 빨라집니다. */
@@ -74,9 +109,10 @@ export function biteDelayMs(cast: Point, shadows: readonly Point[], rand: number
 }
 
 /** 희귀할수록(뽑힐 확률이 낮을수록) 오래, 자주, 길게 버팁니다. */
-export function reelProfile(fishId: FishId): ReelProfile {
-  const commonest = Math.max(...FISH.map((fish) => fish.weight));
-  const weight = FISH.find((fish) => fish.id === fishId)?.weight ?? commonest;
+export function reelProfile(fishId: FishId, water?: FishingWater): ReelProfile {
+  const localFish = water ? fishInWater(water) : FISH;
+  const commonest = Math.max(...localFish.map((fish) => fish.weight));
+  const weight = localFish.find((fish) => fish.id === fishId)?.weight ?? commonest;
   const rarity = clamp01(1 - weight / commonest);
   const count = Math.round(rarity * 3);
   return {
@@ -92,18 +128,21 @@ export function createFishing(): FishingState {
   return { phase: 'aim', clockMs: 0 };
 }
 
-export function castLine(state: FishingState, spot: Point, rand: number): FishingState {
+export function castLine(state: FishingState, spot: Point, rand: number, water: FishingWater = 'pond', simple = false): FishingState {
   if (state.phase !== 'aim') return state;
-  const cast = { x: clamp01(spot.x), y: clamp01(spot.y) };
-  return { phase: 'wait', clockMs: state.clockMs, cast, biteInMs: biteDelayMs(cast, shadowPositions(state.clockMs), rand) };
+  const cast = waterPoint(spot, water);
+  return {
+    phase: 'wait', clockMs: state.clockMs, cast, castAtMs: state.clockMs,
+    biteInMs: biteDelayMs(cast, shadowPositions(simple ? 0 : state.clockMs, water), rand),
+  };
 }
 
 /** 챔질. 입질 전에는 아무 일도 없고, skipReel이면 릴 감기 없이 바로 낚습니다(단순 모드). */
-export function setHook(state: FishingState, fishId: FishId, skipReel = false): FishingState {
+export function setHook(state: FishingState, fishId: FishId, skipReel = false, water?: FishingWater): FishingState {
   if (state.phase !== 'bite') return state;
   if (skipReel) return { phase: 'done', clockMs: state.clockMs, outcome: 'landed', fishId };
   return {
-    phase: 'reel', clockMs: state.clockMs, cast: state.cast, fishId, profile: reelProfile(fishId),
+    phase: 'reel', clockMs: state.clockMs, cast: state.cast, fishId, profile: reelProfile(fishId, water),
     tension: TENSION_START, progress: 0, slackMs: 0, struggleLeftMs: 0, struggleIndex: 0,
   };
 }
@@ -147,14 +186,16 @@ function tickReel(state: Reeling, dtMs: number, holding: boolean): FishingState 
 }
 
 /** dtMs만큼 시간을 흘립니다. holding은 릴 버튼을 누르고 있는지입니다. */
-export function tickFishing(state: FishingState, dtMs: number, holding: boolean): FishingState {
+export function tickFishing(state: FishingState, dtMs: number, holding: boolean, water: FishingWater = 'pond', simple = false): FishingState {
   const clockMs = state.clockMs + dtMs;
   switch (state.phase) {
     case 'aim':
       return { ...state, clockMs };
     case 'wait':
       return state.biteInMs - dtMs <= 0
-        ? { phase: 'bite', clockMs, cast: state.cast, windowLeftMs: FISH_CATCH_WINDOW_MS }
+        ? { phase: 'bite', clockMs,
+            cast: simple ? state.cast : driftingBobber(state.cast, clockMs - state.castAtMs, water),
+            windowLeftMs: FISH_CATCH_WINDOW_MS }
         : { ...state, clockMs, biteInMs: state.biteInMs - dtMs };
     case 'bite':
       return state.windowLeftMs - dtMs <= 0
@@ -170,4 +211,9 @@ export function tickFishing(state: FishingState, dtMs: number, holding: boolean)
 /** 지도 종류와 상관없이, 선착장 위이거나 물 타일(강·연못·바다·계곡 모두 'water') 바로 옆이면 낚시할 수 있습니다. */
 export function canFishAt(hereType: string, neighborTypes: readonly string[]): boolean {
   return hereType === 'dock' || neighborTypes.includes('water');
+}
+
+export function fishingWaterForMap(mapId: MapId): FishingWater {
+  if (mapId === 'seaside') return 'sea';
+  return mapId === 'mountain' ? 'stream' : 'pond';
 }

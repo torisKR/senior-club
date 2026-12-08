@@ -279,8 +279,8 @@ function createFallbackStorage(): RpgGuardedKeyValueStorage {
 }
 
 /**
- * Keep Android and failed migrations protected until the original store can be
- * reopened. Other platforms retain their existing SQLite-open fallback.
+ * Keep native app data and failed migrations protected until the original store
+ * can be reopened. In-memory storage is not a native persistence fallback.
  */
 export function getRpgStorage(): RpgGuardedKeyValueStorage {
   if (cachedStorage) return cachedStorage;
@@ -289,7 +289,7 @@ export function getRpgStorage(): RpgGuardedKeyValueStorage {
     cachedStorage = createRpgStorage();
   } catch (error) {
     warn('failed to open or migrate RPG storage', error);
-    if (Platform.OS === 'android' || error instanceof LegacyMigrationError) {
+    if (Platform.OS !== 'web' || error instanceof LegacyMigrationError) {
       // Do not cache failures: the user can retry the original SQLite store.
       return new UnavailableRpgStorage();
     }

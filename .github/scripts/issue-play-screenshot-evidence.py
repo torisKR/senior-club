@@ -38,6 +38,8 @@ class IssueContext:
     asset_id: int
     zip_sha256: str
     review_input: str
+    production_baseline: str = ""
+    production_intent: str = "evidence-only"
 
     @classmethod
     def from_environment(cls, env, event):
@@ -56,16 +58,24 @@ class IssueContext:
         require(re.fullmatch(r"[0-9a-f]{64}", digest), "Human-pinned ZIP SHA-256 is required")
         login = env.get("GITHUB_ACTOR", "")
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", login), "Invalid human login")
+        baseline = env.get("PRODUCTION_BASELINE_VERSION_CODE", "")
+        intent = env.get("PRODUCTION_INTENT", "evidence-only")
+        evidence.validate_production_intent(intent, baseline)
         context = cls(evidence.identifier(env.get("GITHUB_REPOSITORY_ID", "")), sha,
                       evidence.identifier(env.get("GITHUB_RUN_ID", "")),
                       evidence.identifier(env.get("GITHUB_ACTOR_ID", "")), login,
                       evidence.identifier(env.get("RELEASE_ID", "")),
                       evidence.identifier(env.get("RELEASE_ASSET_ID", "")), digest,
-                      env["MANUAL_REVIEW"])
+                      env["MANUAL_REVIEW"], baseline, intent)
         expected_inputs = {"source_sha": sha, "release_id": env["RELEASE_ID"],
                            "release_asset_id": env["RELEASE_ASSET_ID"],
                            "zip_sha256": digest, "manual_review": context.review_input}
-        require(event.get("inputs") == expected_inputs,
+        actual_inputs = event.get("inputs") or {}
+        require({k: v for k, v in actual_inputs.items()
+                 if k not in ("production_baseline_version_code", "production_intent")}
+                == expected_inputs
+                and actual_inputs.get("production_baseline_version_code", "") == baseline
+                and actual_inputs.get("production_intent", "evidence-only") == intent,
                 "Manual review and immutable input must originate in the dispatch event")
         repo, sender = event.get("repository") or {}, event.get("sender") or {}
         require(repo.get("id") == context.repository_id
@@ -211,6 +221,8 @@ def produce(context, client, runner_temp, workspace=evidence.WORKSPACE):
                 "issuerWorkflow": evidence.ISSUER_WORKFLOW, "reviewerId": context.actor_id,
                 "reviewerLogin": context.actor_login,
                 "manualReviewInput": context.review_input, "approvalSource": "workflow_dispatch.inputs.manual_review",
+                "productionBaselineVersionCode": context.production_baseline,
+                "productionIntent": context.production_intent,
                 "releaseId": context.release_id, "releaseTag": TAG_PREFIX + context.sha,
                 "assetId": context.asset_id, "zipSha256": context.zip_sha256,
                 "manifestSha256": hashlib.sha256(files["manifest.json"]).hexdigest()}, output, indent=2)

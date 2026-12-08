@@ -3,6 +3,9 @@ import { createRequire } from 'node:module';
 import { act, createElement, useEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getMap } from '@/world/maps';
+import { WORLD_VERSION } from '@/world/maps/position';
+import { letterWalkingGoal } from '@/world/hud/letter-destination';
 import { createInitialBonds } from './bond-logic';
 import { RpgProvider, useRpg } from './rpg-store';
 import { RpgStorageGate } from './rpg-storage-gate';
@@ -11,12 +14,14 @@ const mocks = vi.hoisted(() => ({
   saves: new Map<string, string>(),
   cp: 2000,
   backupBlocked: false,
+  announce: vi.fn(),
   push: vi.fn(),
   audio: { loop: false, volume: 0, play() {}, pause() {} },
 }));
 vi.mock('react-native', () => {
-  const box = ({ children }: { children?: ReactNode }) => createElement('div', null, children);
+  const box = ({ children, testID }: { children?: ReactNode; testID?: string }) => createElement('div', { 'data-testid': testID }, children);
   return {
+    AccessibilityInfo: { announceForAccessibility: mocks.announce },
     AppState: { addEventListener: () => ({ remove() {} }) },
     Platform: { select: (options: { default: unknown }) => options.default },
     Alert: { alert() {} }, Linking: { openURL: async () => undefined },
@@ -56,6 +61,7 @@ vi.mock('@/arcade/arcade-store', () => ({ useArcade: () => ({
   state: { cp: mocks.cp, soundEnabled: false, dailyMissions: { parkGolfDone: false, alkkagiDone: false, sacheonseongDone: false, attendanceStampClaimed: false } },
   rankProgress: { current: { label: mocks.cp >= 3500 ? '클럽 명인(名人)' : '1급 클럽 고수' } },
   claimAttendanceStamp: () => false,
+  triggerHaptic: vi.fn(),
 }) }));
 vi.mock('@/audio/sound-manager', () => ({ playSfx() {} }));
 vi.mock('@/fx/pixel-fx', () => ({ PixelFx: () => null }));
@@ -78,7 +84,7 @@ vi.mock('@/world/use-world-active', () => ({ useWorldActive: () => true }));
 vi.mock('@/world/play/use-simple-play', () => ({ useSimplePlay: () => false }));
 vi.mock('@/world/play/play-sprites', () => ({ PLAY_SPRITES: {} }));
 vi.mock('react-native-reanimated', () => ({ useSharedValue: (initial: number) => { let value = initial; return { get: () => value, set: (next: number) => { value = next; } }; } }));
-vi.mock('./rpg-sprites', () => ({ portraitFor: () => 1 }));
+vi.mock('./rpg-sprites', () => ({ portraitFor: () => 1, itemSprite: () => null, POSTCARDS: { pond: 1 } }));
 vi.mock('./use-android-back-exit', () => ({ useAndroidBackExit: () => ({ confirming: false, cancel() {}, confirm() {} }) }));
 
 const extensions = createRequire(import.meta.url).extensions;
@@ -124,6 +130,7 @@ beforeEach(() => {
   // Metro replaces these static asset requires on device; the DOM test does not load art.
   extensions['.m4a'] = (module) => { module.exports = 1; };
   mocks.saves.clear(); mocks.cp = 2000; mocks.backupBlocked = false; mocks.push.mockClear();
+  mocks.announce.mockClear();
   container = document.createElement('div');
   document.body.appendChild(container);
 });
@@ -136,6 +143,110 @@ afterEach(async () => {
 });
 
 describe('village story controls', () => {
+  it('keeps the six-act route and plays the optional letter to a saved keepsake', async () => {
+    const goal = letterWalkingGoal('walk', 'field')!;
+    mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
+      storyVersion: 3, currentChapterId: 'chapter_2', completedChapterIds: ['chapter_1'],
+      worldVersion: WORLD_VERSION, mapId: goal.mapId, playerPos: goal.destination.tiles[0],
+      lastSavedTimestampMs: Date.now(), onboarding: { step: 'done', prologueSeen: true },
+    }));
+    await mount();
+    await clickTestId('slow-letter-later');
+    expect(container.querySelector('[data-testid="slow-letter-invite"]')).toBeNull();
+    await clickTestId('btn-open-story-cutscene');
+    expect(container.textContent).toContain('제2막');
+    expect(container.querySelector('[data-testid="slow-letter-panel"]')).toBeNull();
+    await clickLabel('마을로 돌아가기');
+    await clickTestId('hud-journal');
+    await clickTestId('slow-letter-journal');
+    await clickTestId('slow-letter-choose-walk');
+    await clickTestId('slow-letter-guide');
+    // Arrival alone does not record an activity, even at the selected bench.
+    expect(current.state.slowLetter.phase).toBe('chosen');
+    expect(container.querySelector('[data-testid="btn-world-action"]')?.textContent).toBe('쉼터에서 발걸음 멈추기');
+    await clickTestId('btn-world-action');
+    expect(current.state.slowLetter.phase).toBe('reply');
+    await clickTestId('hud-journal');
+    await clickTestId('slow-letter-journal');
+    await clickTestId('slow-letter-read-reply');
+    expect(current.state.slowLetter).toEqual({ phase: 'complete', outcome: { activity: 'walk' } });
+    expect(current.state.currentChapterId).toBe('chapter_2');
+    expect(current.state.completedChapterIds).toEqual(['chapter_1']);
+    expect(current.state.life.houseSlots).toEqual([null, null, null, null, null, null]);
+    await clickTestId('btn-close-sheet');
+    expect(container.querySelector('[data-testid="slow-letter-journal"]')?.textContent).toContain('다시 읽기');
+  });
+
+  it('opens only the selected bag tab and allows a return walk to a saved photo', async () => {
+    mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
+      storyVersion: 3, currentChapterId: 'chapter_1', worldVersion: WORLD_VERSION,
+      mapId: 'field', playerPos: { x: 31, y: 33 }, lastSavedTimestampMs: Date.now(),
+      life: {
+        photos: [{ spotId: 'pond', day: '2026-11-28' }],
+        diary: [{ day: '2026-11-28', text: '연못가에서 바람이 잦아들었다.' }],
+      },
+    }));
+    await mount();
+    await clickTestId('hud-journal');
+    expect(container.textContent).toContain('오늘의 느긋한 산책');
+    expect(container.textContent).not.toContain('쉼터에서 적은 한 마디');
+    await clickTestId('journal-tab-dex');
+    expect(container.querySelector('[data-testid="dex-next-discovery"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('오늘의 느긋한 산책');
+    await clickTestId('journal-tab-diary');
+    expect(container.textContent).toContain('연못가에서 바람이 잦아들었다.');
+    await clickTestId('journal-tab-album');
+    expect(container.textContent).not.toContain('연못가에서 바람이 잦아들었다.');
+    expect(container.querySelector('[data-testid="album-guide-pond"]')?.textContent).toBe('다시 가기');
+    await clickTestId('album-guide-pond');
+    expect(container.querySelector('[data-testid="btn-world-action"]')?.textContent).toBe('사진 찍기');
+  });
+
+  it('offers the guided photo directly at the dock while keeping fishing available', async () => {
+    mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
+      storyVersion: 3, currentChapterId: 'chapter_1', worldVersion: WORLD_VERSION,
+      mapId: 'field', playerPos: { x: 31, y: 33 }, lastSavedTimestampMs: Date.now(),
+    }));
+    await mount();
+    expect(container.querySelector('[data-testid="btn-world-action"]')?.textContent).toBe('활동 선택');
+    await clickTestId('hud-map');
+    expect(container.querySelector('[data-testid="minimap-preview"]')).not.toBeNull();
+    await clickTestId('minimap-tab-destinations');
+    expect(container.querySelector('[data-testid="minimap-preview"]')).toBeNull();
+    expect(container.querySelector('[data-testid="minimap-guide-photo-pond"]')?.textContent).toContain('지금 있는 곳');
+    await clickTestId('minimap-guide-photo-pond');
+    expect(container.querySelector('[data-testid="btn-world-action"]')?.textContent).toBe('사진 찍기');
+    expect(mocks.announce).toHaveBeenCalledExactlyOnceWith('연못 선착장 (사진)에 도착했어요. 사진 찍기 버튼을 눌러 보세요.');
+    expect(current.state.life.photos).toHaveLength(0);
+    await clickTestId('btn-world-action-more');
+    const otherActions = Array.from(container.querySelectorAll('[data-testid^="world-choice-"]'), (button) => button.textContent);
+    expect(otherActions).toContain('낚싯대 던지기');
+    expect(otherActions).not.toContain('사진 찍기');
+    await clickTestId('world-choice-close');
+    await clickTestId('btn-world-action');
+    expect(current.state.life.photos).toEqual([{ spotId: 'pond', day: expect.any(String) }]);
+    expect(mocks.announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the guided bus first and keeps the destination while changing villages', async () => {
+    const stop = getMap('field').buildings.find((building) => building.busStop);
+    expect(stop).toBeDefined();
+    mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
+      storyVersion: 3, currentChapterId: 'chapter_1', worldVersion: WORLD_VERSION,
+      mapId: 'field', playerPos: stop?.door, lastSavedTimestampMs: Date.now(),
+    }));
+    await mount();
+    await clickTestId('hud-journal');
+    await clickTestId('journal-tab-album');
+    await clickTestId('album-guide-valley');
+    await clickTestId('btn-world-action');
+    expect(container.querySelector('[data-testid^="bus-to-"]')?.getAttribute('data-testid')).toBe('bus-to-mountain');
+    await clickTestId('bus-to-mountain');
+    expect(current.state.mapId).toBe('mountain');
+    expect(current.state.playerPos).toEqual(getMap('mountain').arrival);
+    expect(container.textContent).toContain('계곡 물가 (사진) · ');
+  });
+
   it.each([
     ['chapter_1', '/clubs'], ['chapter_2', '/events'], ['chapter_3', '/chat'],
     ['chapter_4', '/clubs'], ['chapter_5', '/events'], ['chapter_6', '/clubs'],
@@ -306,8 +417,10 @@ describe('village story controls', () => {
     }));
     await mount();
     let moves: boolean[] = [];
-    await act(async () => { moves = [current.movePlayer(1, 0), current.movePlayer(1, 0)]; });
+    const onBlocked = vi.fn();
+    await act(async () => { moves = [current.movePlayer(1, 0), current.stepPlayer(1, 0, onBlocked) === 'moved']; });
     expect(moves).toEqual([true, false]); // (29,30)은 돌담 — 옛 저장 (7,14)는 들녘 좌표 (27,30)으로 옮겨짐
     expect(current.state.playerPos).toEqual({ x: 28, y: 30 });
+    expect(onBlocked).toHaveBeenCalledExactlyOnceWith('field', 29, 30);
   });
 });

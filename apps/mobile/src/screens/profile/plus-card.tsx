@@ -3,7 +3,7 @@ import { Platform, View } from 'react-native';
 
 import { useBilling } from '@/billing/BillingProvider';
 import type { PurchaseOutcome, RestoreOutcome } from '@/billing/remove-ads';
-import { describeFailure } from '@/billing/purchase-copy';
+import { describeFailure, purchaseStoreName } from '@/billing/purchase-copy';
 import { AppText, Card, SeniorButton } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 
@@ -27,6 +27,7 @@ function describeRestore(outcome: RestoreOutcome): string {
     case 'none':
       return '되찾을 구매가 없었어요.';
     case 'failed':
+      if (outcome.code === 'user-cancelled') return '복원을 취소했어요.';
       return describeFailure('복원을 완료하지 못했어요.', outcome.retryable, outcome.code);
   }
 }
@@ -36,7 +37,8 @@ export function PlusCard() {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (Platform.OS !== 'android') {
+  const store = purchaseStoreName(Platform.OS);
+  if (!store) {
     return null;
   }
 
@@ -84,7 +86,7 @@ export function PlusCard() {
             variant="primary"
             disabled={!billing.ready || !billing.price || busy}
             onPress={() => void runPurchase()}
-            accessibilityHint="Google Play에서 한 번 결제하면 배너 광고가 사라집니다"
+            accessibilityHint={`${store}에서 한 번 결제하면 배너 광고가 사라집니다`}
           />
         )}
 
@@ -95,7 +97,7 @@ export function PlusCard() {
             variant="ghost"
             disabled={busy}
             onPress={billing.retryPrice}
-            accessibilityHint="Google Play에서 상품 가격을 다시 불러옵니다"
+            accessibilityHint={`${store}에서 상품 가격을 다시 불러옵니다`}
           />
         ) : null}
 
@@ -105,7 +107,7 @@ export function PlusCard() {
           variant="ghost"
           disabled={busy}
           onPress={() => void runRestore()}
-          accessibilityHint="같은 Google 계정으로 산 플러스를 이 기기에 다시 적용합니다"
+          accessibilityHint={`같은 ${Platform.OS === 'ios' ? 'Apple' : 'Google'} 계정으로 산 플러스를 이 기기에 다시 적용합니다`}
         />
 
         {status && !billing.owned ? (

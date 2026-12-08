@@ -52,6 +52,16 @@ afterEach(() => {
 });
 
 describe('RPG save compatibility', () => {
+  it('does not substitute a writable RAM save for a temporarily unavailable iOS database', async () => {
+    fixture.platform.OS = 'ios';
+    fixture.open.mockImplementationOnce(() => { throw new Error('SQLite unavailable'); }).mockReturnValue(fakeDatabase());
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { getRpgStorage, RPG_STORAGE_KEY } = await import('./rpg-db');
+    const unavailable = getRpgStorage();
+    expect(unavailable.supportsGuardedWrites).toBe(false);
+    expect(unavailable.guardedWrite(RPG_STORAGE_KEY, null, '{"new":true}')).toBe('unavailable');
+    expect(getRpgStorage().supportsGuardedWrites).toBe(true);
+  });
   it('copies a legacy save without changing its raw data or deleting the original', async () => {
     const db = fakeDatabase();
     fixture.open.mockReturnValue(db);

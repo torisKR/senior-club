@@ -38,6 +38,13 @@ describe('풀숲 헤치기 판', () => {
     expect(lively.bushes.some((bush) => bush.content === 'bonus')).toBe(true);
     expect(lively.bushes.some((bush) => bush.content === 'empty' && bush.rustles)).toBe(true);
   });
+
+  it('brushes through sand with fewer strokes than thick undergrowth', () => {
+    const woods = createForageRound(sequence([0]), 'woods');
+    const beach = createForageRound(sequence([0]), 'beach');
+    expect(strokeBush(woods, 0, 2).found).toBe(false);
+    expect(strokeBush(beach, 0, 2).found).toBe(true);
+  });
 });
 
 describe('헤치기', () => {

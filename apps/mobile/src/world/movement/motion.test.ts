@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildPassGrid } from '../maps/tiles';
 import { FIELD_MAP } from '../maps/field';
-import { boxFits, cameraOrigin, chunkBoundsForViewport, chunkRadiiForViewport, facingFor, hitBoundary, isNearVisibleChunks, isRectNearVisibleChunks, MAX_FRAME_SECONDS, nextWalkStrength, PLAYER_RADIUS, stepMotion, visibleChunks, WALK_SPEED, type PassGrid } from './motion';
+import { boundaryAhead, boxFits, cameraOrigin, chunkBoundsForViewport, chunkRadiiForViewport, facingFor, isNearVisibleChunks, isOpen, isRectNearVisibleChunks, MAX_FRAME_SECONDS, nextWalkStrength, PLAYER_RADIUS, stepMotion, visibleChunks, WALK_SPEED, type PassGrid } from './motion';
 
 // 0 = 벽, 1 = 길.  가운데 세로 벽이 있는 5x3 방
 const room: PassGrid = {
@@ -14,6 +14,17 @@ const room: PassGrid = {
     1, 1, 1, 1, 1,
   ],
 };
+
+it.each([0, PLAYER_RADIUS, -PLAYER_RADIUS])('checks the same occupied corner tiles at foot radius %f', (radius) => {
+  const points = [[0.29, 0.5], [0.3, 0.3], [0.5, 0.5], [1, 0.5], [0.5, 1], [1.7, 0.7], [2, 2], [4.7, 2.7]];
+  for (const [x, y] of points) {
+    const corners = [
+      isOpen(room, x - radius, y - radius), isOpen(room, x + radius, y - radius),
+      isOpen(room, x - radius, y + radius), isOpen(room, x + radius, y + radius),
+    ];
+    expect(boxFits(room, x, y, radius)).toBe(corners.every(Boolean));
+  }
+});
 
 describe('stepMotion', () => {
   it('walks at WALK_SPEED tiles per second in open ground', () => {
@@ -43,7 +54,7 @@ describe('stepMotion', () => {
   });
 
   it('stays still without input', () => {
-    expect(stepMotion(room, 1.5, 1.5, 0, 0, 0.02)).toEqual({ x: 1.5, y: 1.5 });
+    expect(stepMotion(room, 1.5, 1.5, 0, 0, 0.02)).toEqual({ x: 1.5, y: 1.5, contact: null });
   });
 
   it('never leaves the map edge', () => {
@@ -74,17 +85,49 @@ describe('walk acceleration', () => {
 });
 
 describe('boundary feedback detection', () => {
-  it('detects a wall even while the player slides along it', () => {
-    const start = { x: 1.69, y: 0.5 };
-    const next = stepMotion(room, start.x, start.y, 1, 1, 0.02);
-    expect(hitBoundary(start.x, start.y, next.x, next.y, 1, 1, 0.02)).toBe(true);
+  it('shows the exact blocked edge before contact and leaves the nearby opening clear', () => {
+    expect(boundaryAhead(room, 1.4, 0.5, 1, 0)).toEqual({ x: 2, y: 0.5, vertical: true });
+    expect(boundaryAhead(room, 1.15, 0.5, 1, 0)).toBeNull();
+    expect(boundaryAhead(room, 1.4, 0.5, -1, 0)).toBeNull();
+    expect(boundaryAhead(room, 1.4, 2.35, 1, 0.5)).toBeNull();
+    expect(boundaryAhead(room, 1.4, 0.5, 0, 0)).toBeNull();
+  });
+
+  it('follows the wall segment until the whole foot box has passed its corner', () => {
+    expect(boundaryAhead(room, 1.699, 0.5, 1, 1)).toEqual({ x: 2, y: 0.5, vertical: true });
+    expect(boundaryAhead(room, 1.699, 2.2, 1, 1)).toEqual({ x: 2, y: 1.5, vertical: true });
+    expect(boundaryAhead(room, 1.699, 2.4, 1, 1)).toBeNull();
+  });
+
+  it('chooses the first preview edge at an outside corner', () => {
+    const position = { x: 0.31, y: 0.32 };
+    expect(boundaryAhead(room, position.x, position.y, -1, -1)).toEqual({ x: 0, y: 0.5, vertical: true });
+  });
+
+  it('keeps the actual contact when a diagonal step slides past the end of a wall', () => {
+    const next = stepMotion(room, 1.699, 2.29, 1, 1, 0.03);
+    expect(next.y).toBeGreaterThan(2 + PLAYER_RADIUS);
+    expect(next.contact).toEqual({ x: 2, y: 1.5, vertical: true });
+    expect(stepMotion(room, next.x, next.y, 1, 0, 0.03).contact).toBeNull();
+  });
+
+  it('points toward the harder collision when pushing into a corner', () => {
+    const next = stepMotion(room, 0.31, 0.31, -0.5, -1, 0.05);
+    expect(next.contact).toEqual({ x: 0.5, y: 0, vertical: false });
   });
 
   it('does not report a collision for open movement, no input, or a zero frame', () => {
-    const next = stepMotion(room, 0.5, 2.5, 1, 0.5, 0.02);
-    expect(hitBoundary(0.5, 2.5, next.x, next.y, 1, 0.5, 0.02)).toBe(false);
-    expect(hitBoundary(0.5, 2.5, 0.5, 2.5, 0, 0, 0.02)).toBe(false);
-    expect(hitBoundary(0.5, 2.5, 0.5, 2.5, 1, 0, 0)).toBe(false);
+    expect(stepMotion(room, 0.5, 2.5, 1, 0.5, 0.02).contact).toBeNull();
+    expect(stepMotion(room, 0.5, 2.5, 0, 0, 0.02).contact).toBeNull();
+    expect(stepMotion(room, 0.5, 2.5, 1, 0, 0).contact).toBeNull();
+  });
+
+  it('distinguishes the house approach from the wall one tile farther in', () => {
+    const grid = { cells: buildPassGrid(FIELD_MAP), width: FIELD_MAP.layout[0].length, height: FIELD_MAP.layout.length };
+    const { door } = FIELD_MAP.buildings.find(({ id }) => id === 'home')!;
+    expect(boundaryAhead(grid, door.x + 0.5, door.y + 1.45, 0, -1)).toBeNull();
+    const next = stepMotion(grid, door.x + 0.5, door.y + 0.31, 0, -0.5, 0.05);
+    expect(next.contact).toEqual({ x: door.x + 0.5, y: door.y, vertical: false });
   });
 });
 

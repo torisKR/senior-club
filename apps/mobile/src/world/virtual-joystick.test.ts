@@ -1,46 +1,77 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { SharedValue } from 'react-native-reanimated';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+type PanUpdate = { x: number; y: number; numberOfPointers: number };
+type PanCallbacks = {
+  onBegin?: (event: PanUpdate) => void;
+  onUpdate?: (event: PanUpdate) => void;
+  onFinalize?: (event: undefined, success: boolean) => void;
+};
+
 const mocks = vi.hoisted(() => ({
-  responder: null as null | {
-    onPanResponderGrant: (event: { nativeEvent: { pageX: number; pageY: number } }) => void;
-    onPanResponderMove: (event: null, gesture: { dx: number; dy: number }) => void;
-    onPanResponderRelease: () => void;
-    onPanResponderTerminate: () => void;
-  },
+  pan: {} as PanCallbacks,
   listener: null as null | ((state: string) => void),
   layout: null as null | ((event: unknown) => void),
 }));
+
+function View({ children, testID, style, onLayout }: {
+  children?: ReactNode; testID?: string; style?: unknown; onLayout?: (event: unknown) => void;
+}) {
+  if (testID === 'joystick-area' && onLayout) mocks.layout = onLayout;
+  const flat = Object.assign({}, ...[style].flat(3).filter(Boolean));
+  return createElement('div', {
+    'data-testid': testID, 'data-x': flat.transform?.[0]?.translateX, 'data-y': flat.transform?.[1]?.translateY,
+  }, children);
+}
+
 vi.mock('react-native', () => ({
   AppState: { addEventListener: (_event: string, listener: (state: string) => void) => {
     mocks.listener = listener;
     return { remove: () => { mocks.listener = null; } };
   } },
-  Animated: {
-    ValueXY: class {
-      setValue() {}
-      stopAnimation() {}
-      getTranslateTransform() { return []; }
-    },
-    View: () => null,
-    spring: () => ({ start: () => {} }),
-  },
-  PanResponder: { create: (handlers: typeof mocks.responder) => { mocks.responder = handlers; return { panHandlers: {} }; } },
   StyleSheet: { create: <T,>(styles: T) => styles },
-  View: ({ children, testID, style, onLayout }: { children?: unknown; testID?: string; style?: unknown; onLayout?: (event: unknown) => void }) => {
-    if (testID === 'joystick-area' && onLayout) mocks.layout = onLayout;
-    const flat = Object.assign({}, ...[style].flat(3).filter(Boolean));
-    return createElement('div', { 'data-testid': testID, 'data-left': flat.left, 'data-top': flat.top }, children as never);
-  },
+  View,
 }));
+vi.mock('react-native-gesture-handler', () => ({
+  Gesture: { Pan: () => {
+    const builder = {
+      enabled: () => builder, maxPointers: () => builder, minDistance: () => builder, shouldCancelWhenOutside: () => builder,
+      onBegin: (cb: PanCallbacks['onBegin']) => { mocks.pan.onBegin = cb; return builder; },
+      onUpdate: (cb: PanCallbacks['onUpdate']) => { mocks.pan.onUpdate = cb; return builder; },
+      onFinalize: (cb: PanCallbacks['onFinalize']) => { mocks.pan.onFinalize = cb; return builder; },
+    };
+    return builder;
+  } },
+  GestureDetector: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('react-native-reanimated', () => ({
+  default: { View },
+  useSharedValue: <T,>(value: T) => useState(() => {
+    let current = value;
+    return { get: () => current, set: (next: T) => { current = next; } };
+  })[0],
+  useAnimatedStyle: (factory: () => unknown) => factory(),
+  withSpring: (value: number) => value,
+}));
+vi.mock('react-native-worklets', () => ({
+  scheduleOnUI: (callback: (value: boolean) => void, value: boolean) => callback(value),
+}));
+
+function movementVector() {
+  let current = { x: 0, y: 0 };
+  const set = vi.fn((next: typeof current) => { current = next; });
+  return { vector: { get: () => current, set } as unknown as SharedValue<typeof current>, set };
+}
+const touch = (x: number, y: number, numberOfPointers = 1) => ({ x, y, numberOfPointers });
 
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  mocks.responder = null;
+  mocks.pan = {};
   mocks.listener = null;
   container = document.createElement('div');
   document.body.append(container);
@@ -52,47 +83,58 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('stops and saves once on background, ignoring a late gesture event', async () => {
+it('clears the input on background and ignores updates from the old gesture after resume', async () => {
   const { VirtualJoystick } = await import('./virtual-joystick');
-  const onVector = vi.fn();
-  const onRelease = vi.fn();
-  await act(async () => root.render(createElement(VirtualJoystick, { onVector, onRelease, onStep: vi.fn() })));
-  mocks.responder!.onPanResponderGrant({ nativeEvent: { pageX: 120, pageY: 640 } });
-  mocks.responder!.onPanResponderMove(null, { dx: 30, dy: 0 });
-  expect(onVector.mock.lastCall?.[0]).toBeGreaterThan(0);
+  const { vector, set } = movementVector();
+  await act(async () => root.render(createElement(VirtualJoystick, { vector, onStep: vi.fn() })));
+  mocks.pan.onBegin!(touch(120, 640));
+  mocks.pan.onUpdate!(touch(150, 640));
+  expect(vector.get().x).toBeGreaterThan(0);
   mocks.listener!('background');
-  expect(onVector.mock.lastCall).toEqual([0, 0]);
-  expect(onRelease).toHaveBeenCalledTimes(1);
-  mocks.responder!.onPanResponderMove(null, { dx: 30, dy: 0 });
-  mocks.responder!.onPanResponderTerminate();
-  expect(onVector).toHaveBeenCalledTimes(2);
-  expect(onRelease).toHaveBeenCalledTimes(1);
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
+  mocks.listener!('active');
+  mocks.pan.onUpdate!(touch(180, 640));
+  mocks.pan.onFinalize!(undefined, false);
+  expect(set).toHaveBeenCalledTimes(2);
 });
 
-it('stops and saves an active gesture when the joystick unmounts', async () => {
+it('ignores a second touch and clears the input when the joystick unmounts', async () => {
   const { VirtualJoystick } = await import('./virtual-joystick');
-  const onVector = vi.fn();
-  const onRelease = vi.fn();
-  await act(async () => root.render(createElement(VirtualJoystick, { onVector, onRelease, onStep: vi.fn() })));
-  mocks.responder!.onPanResponderGrant({ nativeEvent: { pageX: 120, pageY: 640 } });
-  mocks.responder!.onPanResponderMove(null, { dx: 0, dy: 30 });
+  const { vector } = movementVector();
+  await act(async () => root.render(createElement(VirtualJoystick, { vector, onStep: vi.fn() })));
+  mocks.pan.onBegin!(touch(120, 640));
+  mocks.pan.onUpdate!(touch(120, 670));
+  expect(vector.get().y).toBeGreaterThan(0);
+  mocks.pan.onUpdate!(touch(160, 670, 2));
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
+  mocks.pan.onUpdate!(touch(160, 670));
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
+  mocks.pan.onBegin!(touch(120, 640));
+  mocks.pan.onUpdate!(touch(120, 680));
   await act(async () => root.render(null));
-  expect(onVector.mock.lastCall).toEqual([0, 0]);
-  expect(onRelease).toHaveBeenCalledTimes(1);
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
   expect(mocks.listener).toBeNull();
 });
 
-it('rests bottom-left and jumps to wherever the player touches', async () => {
+it('uses coordinates relative to the gesture area and rests bottom-left on release', async () => {
   const { VirtualJoystick } = await import('./virtual-joystick');
-  await act(async () => root.render(createElement(VirtualJoystick, { onVector: vi.fn(), onRelease: vi.fn(), onStep: vi.fn(), restLeft: 16, restBottom: 20 })));
-  await act(async () => mocks.layout!({ nativeEvent: { layout: { width: 400, height: 800 } } }));
+  const { vector } = movementVector();
+  const props = { vector, onStep: vi.fn(), restLeft: 16, restBottom: 20 };
+  const render = async () => act(async () => root.render(createElement(VirtualJoystick, props)));
+  await render();
+  mocks.layout!({ nativeEvent: { layout: { height: 800 } } });
+  await render();
   const base = () => container.querySelector('[data-testid="virtual-joystick"]')!;
-  // 쉼 자리: 왼쪽 16dp, 아래 20dp (조이스틱 지름 136dp)
-  expect(Number(base().getAttribute('data-left'))).toBe(16);
-  expect(Number(base().getAttribute('data-top'))).toBe(800 - 20 - 136);
-  await act(async () => mocks.responder!.onPanResponderGrant({ nativeEvent: { pageX: 300, pageY: 400 } }));
-  expect(Number(base().getAttribute('data-left'))).toBe(300 - 68);
-  expect(Number(base().getAttribute('data-top'))).toBe(400 - 68);
-  await act(async () => mocks.responder!.onPanResponderRelease());
-  expect(Number(base().getAttribute('data-left'))).toBe(16);
+  expect(base().getAttribute('data-x')).toBe('16');
+  expect(base().getAttribute('data-y')).toBe(String(800 - 20 - 136));
+  mocks.pan.onBegin!(touch(300, 400));
+  mocks.pan.onUpdate!(touch(340, 400));
+  await render();
+  expect(base().getAttribute('data-x')).toBe(String(300 - 68));
+  expect(base().getAttribute('data-y')).toBe(String(400 - 68));
+  expect(vector.get()).toEqual({ x: 1, y: 0 });
+  mocks.pan.onFinalize!(undefined, true);
+  await render();
+  expect(base().getAttribute('data-x')).toBe('16');
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
 });

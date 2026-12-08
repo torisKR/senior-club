@@ -28,14 +28,15 @@ const COVER_SPREAD = 3;
 export const RUB_DP_PER_STROKE = 36;
 
 /** 채집물 하나, 가끔 도토리 더미 하나, 가끔 바스락거리기만 하는 빈 덤불 하나. */
-export function createForageRound(rand: () => number): ForageRound {
+export function createForageRound(rand: () => number, surface: 'woods' | 'beach' = 'woods'): ForageRound {
   const free = Array.from({ length: BUSH_COUNT }, (_, index) => index);
   const take = () => free.splice(Math.min(free.length - 1, Math.floor(rand() * free.length)), 1)[0];
   const itemIndex = take();
   const bonusIndex = rand() < BONUS_CHANCE ? take() : -1;
   const decoyIndex = rand() < DECOY_CHANCE ? take() : -1;
+  const baseCover = surface === 'beach' ? MIN_COVER - 1 : MIN_COVER;
   const bushes = Array.from({ length: BUSH_COUNT }, (_, index): Bush => {
-    const cover = MIN_COVER + Math.min(COVER_SPREAD - 1, Math.floor(rand() * COVER_SPREAD));
+    const cover = baseCover + Math.min(COVER_SPREAD - 1, Math.floor(rand() * COVER_SPREAD));
     const content: BushContent = index === itemIndex ? 'item' : index === bonusIndex ? 'bonus' : 'empty';
     return { content, cover, fullCover: cover, rustles: content !== 'empty' || index === decoyIndex };
   });

@@ -22,7 +22,9 @@ import zipfile
 
 REPOSITORY = "torisKR/senior-club"
 ISSUER_WORKFLOW = ".github/workflows/android-play-screenshot-evidence.yml"
+DEPLOY_WORKFLOW = ".github/workflows/deploy-main.yml"
 ARTIFACT_PREFIX = "android-play-final-screenshots-"
+REVIEW_PREFIX = "android-play-screenshot-review-"
 API = "https://api.github.com"
 MAX_ARCHIVE = 192 * 1024 * 1024
 MAX_MANIFEST = 1024 * 1024
@@ -72,12 +74,12 @@ class Context:
     evidence_run_id: int
 
     @classmethod
-    def from_environment(cls, env):
+    def from_environment(cls, env, event=None):
         require(env.get("GITHUB_REPOSITORY") == REPOSITORY,
                 "Only the pinned release repository is allowed")
         require(env.get("GITHUB_REF") == "refs/heads/main",
                 "Only the main release ref is allowed")
-        require(env.get("GITHUB_EVENT_NAME") in ("workflow_dispatch", "push"),
+        require(env.get("GITHUB_EVENT_NAME") in ("workflow_dispatch", "workflow_run"),
                 "Untrusted release event")
         require(env.get("GITHUB_RUN_ATTEMPT") == "1", "Release reruns are forbidden")
         sha = env.get("GITHUB_SHA", "")
@@ -87,7 +89,30 @@ class Context:
                       identifier(env.get("SCREENSHOT_EVIDENCE_RUN_ID", "")))
         require(context.consumer_run_id != context.evidence_run_id,
                 "Evidence must come from a separate completed issuer run")
+        if env["GITHUB_EVENT_NAME"] == "workflow_run":
+            require(env.get("GITHUB_WORKFLOW_REF") ==
+                    f"{REPOSITORY}/{DEPLOY_WORKFLOW}@refs/heads/main"
+                    and env.get("GITHUB_WORKFLOW_SHA") == sha,
+                    "Untrusted resume workflow ref or SHA")
+            context.resume_event(event)
         return context
+
+    def resume_event(self, event):
+        require(isinstance(event, dict) and event.get("action") == "completed",
+                "A completed issuer workflow_run payload is required")
+        repo = event.get("repository") or {}
+        require(repo.get("full_name") == REPOSITORY and repo.get("id") == self.repository_id
+                and repo.get("fork") is False, "Resume payload repository mismatch")
+        run, workflow = event.get("workflow_run") or {}, event.get("workflow") or {}
+        require(run.get("head_sha") == self.sha,
+                "STALE_EVIDENCE: issuer SHA is not the default-branch completion SHA")
+        # Some webhook payloads omit triggering_actor. The run API must supply it.
+        validate_run({**run, "triggering_actor": run.get("triggering_actor", run.get("actor"))}, self)
+        require(type(run.get("workflow_id")) is int and run["workflow_id"] > 0
+                and workflow.get("id") == run["workflow_id"]
+                and workflow.get("path") == ISSUER_WORKFLOW,
+                "Resume payload workflow identity mismatch")
+        return run
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -174,10 +199,10 @@ def validate_run(run, context):
             "Issuer workflow must have completed successfully")
 
 
-def validate_artifact(artifact, context):
+def validate_artifact(artifact, context, prefix=ARTIFACT_PREFIX):
     require(type(artifact.get("id")) is int and artifact["id"] > 0,
             "Invalid artifact identifier")
-    require(artifact.get("name") == ARTIFACT_PREFIX + context.sha,
+    require(artifact.get("name") == prefix + context.sha,
             "Exact screenshot artifact name is required")
     require(artifact.get("expired") is False, "Expired screenshot evidence")
     require(type(artifact.get("size_in_bytes")) is int
@@ -280,7 +305,7 @@ def verify_checkout(sha, workspace=WORKSPACE):
     require(unchanged.returncode == 0, "Tracked release source changed after checkout")
 
 
-def receive(context, client, runner_temp, workspace=WORKSPACE):
+def issuer(context, client, event=None):
     base = f"/repos/{REPOSITORY}"
     repo = client.get_json(base)
     require(repo.get("full_name") == REPOSITORY and repo.get("id") == context.repository_id
@@ -290,9 +315,20 @@ def receive(context, client, runner_temp, workspace=WORKSPACE):
     validate_run(run, context)
     workflow_id = run.get("workflow_id")
     require(type(workflow_id) is int and workflow_id > 0, "Invalid issuer workflow identifier")
+    if event is not None:
+        announced = context.resume_event(event)
+        require(announced["workflow_id"] == workflow_id
+                and announced["actor"]["id"] == run["actor"]["id"],
+                "Issuer API run does not match the completion payload")
     workflow = client.get_json(f"{base}/actions/workflows/{workflow_id}")
     require(workflow.get("id") == workflow_id and workflow.get("path") == ISSUER_WORKFLOW
             and workflow.get("state") == "active", "Issuer workflow identity mismatch")
+    return run
+
+
+def artifact_bytes(context, client, run, prefix):
+    base = f"/repos/{REPOSITORY}"
+    run_url = f"{base}/actions/runs/{context.evidence_run_id}"
     artifacts = []
     for page in range(1, 11):
         data = client.get_json(f"{run_url}/artifacts?per_page=100&page={page}")
@@ -303,21 +339,73 @@ def receive(context, client, runner_temp, workspace=WORKSPACE):
             break
     else:
         raise EvidenceError("Artifact listing exceeds bound")
-    matches = [item for item in artifacts if item.get("name") == ARTIFACT_PREFIX + context.sha]
-    require(len(matches) == 1, "Exactly one reviewed screenshot artifact is required")
+    matches = [item for item in artifacts if item.get("name") == prefix + context.sha]
+    require(len(matches) == 1, "Exactly one reviewed screenshot or review receipt artifact is required")
     candidate = matches[0]
-    validate_artifact(candidate, context)
+    validate_artifact(candidate, context, prefix)
+    if prefix == REVIEW_PREFIX:
+        require(candidate["size_in_bytes"] <= MAX_MANIFEST, "Review receipt artifact too large")
     artifact_url = f"{base}/actions/artifacts/{candidate['id']}"
     artifact = client.get_json(artifact_url)
-    validate_artifact(artifact, context)
+    validate_artifact(artifact, context, prefix)
     require(artifact == candidate, "Artifact metadata changed after listing")
     raw = client.download(artifact["id"])
     require(hashlib.sha256(raw).hexdigest() == artifact["digest"][7:], "Artifact digest mismatch")
     # A rerun, expiry or replacement during download must not inherit trust.
-    validate_run(client.get_json(run_url), context)
+    reread = client.get_json(run_url)
+    validate_run(reread, context)
+    require(reread.get("workflow_id") == run["workflow_id"]
+            and reread["actor"]["id"] == run["actor"]["id"], "Issuer identity changed during download")
     require(client.get_json(artifact_url) == artifact, "Artifact metadata changed during download")
+    return raw, artifact
+
+
+def review_receipt(context, client, run):
+    raw, _ = artifact_bytes(context, client, run, REVIEW_PREFIX)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entries = archive.infolist()
+        require(len(entries) == 1 and entries[0].filename == "review.json"
+                and 0 < entries[0].file_size <= MAX_MANIFEST,
+                "One review.json is required in the receipt")
+        receipt = read_json(archive.read(entries[0]))
+    require(isinstance(receipt, dict) and receipt.get("repository") == REPOSITORY
+            and receipt.get("repositoryId") == context.repository_id
+            and receipt.get("headSha") == context.sha
+            and receipt.get("issuerRunId") == context.evidence_run_id
+            and receipt.get("issuerWorkflow") == ISSUER_WORKFLOW
+            and receipt.get("reviewerId") == run["actor"]["id"]
+            and receipt.get("manualReviewInput") == "true"
+            and receipt.get("approvalSource") == "workflow_dispatch.inputs.manual_review"
+            and re.fullmatch(r"[0-9a-f]{64}", receipt.get("manifestSha256", "")),
+            "Review receipt identity mismatch")
+    baseline = receipt.get("productionBaselineVersionCode", "")
+    intent = receipt.get("productionIntent", "evidence-only")
+    validate_production_intent(intent, baseline)
+    return intent, baseline, receipt["manifestSha256"]
+
+
+def valid_version_code(value):
+    return (isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,9}", value)
+            and int(value) <= 2100000000)
+
+
+def validate_production_intent(intent, baseline):
+    require((intent == "evidence-only" and baseline == "")
+            or (intent in ("draft", "completed") and valid_version_code(baseline)),
+            "Production intent and human-reviewed baseline do not match")
+
+
+def receive(context, client, runner_temp, workspace=WORKSPACE, *, event=None, production_status=""):
+    run = issuer(context, client, event)
+    raw, artifact = artifact_bytes(context, client, run, ARTIFACT_PREFIX)
     version = read_json((workspace / "apps/mobile/app.json").read_bytes())["expo"]["version"]
     files = inspect_archive(raw, context, version)
+    manifest_digest = hashlib.sha256(files["manifest.json"]).hexdigest()
+    baseline = ""
+    if production_status:
+        intent, baseline, reviewed_digest = review_receipt(context, client, run)
+        require(intent == production_status and baseline and reviewed_digest == manifest_digest,
+                "Live production requires matching human-approved track intent, baseline and review receipt")
     manifest = materialize(files, runner_temp, workspace)
     destination = manifest.parent
     try:
@@ -328,7 +416,8 @@ def receive(context, client, runner_temp, workspace=WORKSPACE):
             "issuerHumanId": run["actor"]["id"], "issuerEvent": run["event"],
             "artifactId": artifact["id"], "artifactName": artifact["name"],
             "artifactDigest": artifact["digest"],
-            "manifestSha256": hashlib.sha256(files["manifest.json"]).hexdigest(),
+            "manifestSha256": manifest_digest, "productionBaselineVersionCode": baseline,
+            "productionIntent": production_status,
             "manualAttestations": "present; never generated by receiver"}, indent=2) + "\n")
         os.chmod(proof, 0o600)
         return manifest, proof
@@ -338,13 +427,24 @@ def receive(context, client, runner_temp, workspace=WORKSPACE):
 
 
 def main():
-    context = Context.from_environment(os.environ)
+    event = read_event(os.environ)
+    context = Context.from_environment(os.environ, event)
     verify_checkout(context.sha)
     manifest, proof = receive(context, GitHub(os.environ.get("GITHUB_TOKEN")),
-                              Path(os.environ["RUNNER_TEMP"]).resolve())
+                              Path(os.environ["RUNNER_TEMP"]).resolve(), event=event,
+                              production_status=(os.environ["PLAY_STATUS"]
+                                                 if os.environ.get("PRODUCTION_SUBMISSION") == "true" else ""))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         output.write(f"manifest={manifest}\nprovenance={proof}\n")
     print("PASS exact issuer/repository/source/digest and existing strict screenshot gate")
+
+
+def read_event(env):
+    if env.get("GITHUB_EVENT_NAME") != "workflow_run":
+        return None
+    raw = Path(env["GITHUB_EVENT_PATH"]).read_bytes()
+    require(len(raw) <= MAX_MANIFEST, "Resume event payload exceeds size limit")
+    return read_json(raw)
 
 
 if __name__ == "__main__":

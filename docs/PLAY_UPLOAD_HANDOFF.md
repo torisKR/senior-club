@@ -36,7 +36,7 @@ token은 읽기 전용이며 Release를 만들거나 credential을 생성하지 
 helper가 포함된 최종 main commit의 full SHA를 사용하고 각 실행 결과를 별도로 확인한다.
 
 발급 입력은 `source_sha`, numeric `release_id`/`release_asset_id`, 원본 ZIP의 `zip_sha256`, 사람이
-직접 지정하는 `manual_review`다. `manual_review`의 기본값은 false다. helper는 GitHub dispatch
+직접 지정하는 `manual_review`, 선택적인 `production_intent`와 `production_baseline_version_code`다. `manual_review`의 기본값은 false다. helper는 GitHub dispatch
 event에 기록된 원본 입력과 sender를 확인하고 환경 입력과 일치시킨다. 단순히 env에서 `true`를
 만들어 전달하는 것으로는 통과하지 않는다. GitHub가 해당 저장소의 workflow dispatch 및 Release
 업로드 권한을 가진 계정의 실행을 허용한다는 경계를 사용하며, 같은 계정의 `User` ID/login을 API로
@@ -101,16 +101,27 @@ ID·digest와 manifest digest를 보존한다. 오래된 Git manifest나 최신 
 ```bash
 python3 -B -m unittest discover -s .github/scripts -p 'test_play_screenshot_*.py' -v
 node --test apps/mobile/scripts/android-play-production-workflow.test.mjs
-actionlint .github/workflows/android-play-screenshot-evidence.yml .github/workflows/android-play-production.yml
+actionlint .github/workflows/deploy-main.yml .github/workflows/android-play-{qa,screenshot-evidence,production,internal}.yml
 ```
 
-### 실제 업로드와 발급의 다음 명령
+### 캡처에서 자동 재개까지
 
-먼저 이 변경을 검토한 뒤 main에 반영하고 소스를 고정한다. 그 commit의 실제 서명 APK에서
-캡처하고, 검토자가 manifest의 APK 해시·PNG 해시·6개 항목을 직접 확인한다. ZIP 디렉터리는 Git
-밖에 둔다. 아래 placeholder는 실제 경로/ID로 바꿔야 한다. 테스트의 synthetic PNG/manifest는
-출시 증거로 사용하지 않는다. 캡처부터 issuer 및 consumer dispatch까지 main이 바뀌면 새 SHA로
-다시 준비한다. 이전 SHA를 임의 ref로 실행해 통과시키는 방법은 제공하지 않는다.
+1. 최신 main **push**의 `Deploy main` run이 첫 attempt에서 성공해야 한다. 그 run의
+   `android-play-qa-<SHA>` artifact에서 `senior-club-qa.apk`와 `capture-source.json`을 받는다
+   (14일 보존). summary의 `WAITING_EVIDENCE`는 Play를 호출했다는 뜻이 아니다.
+2. APK SHA-256을 `capture-source.json`과 대조하고, Play 앱을 덮어쓰지 않는 별도 QA 기기에
+   설치해 캡처한다. `capture.commit`, 앱 버전, `capture.artifactFile`/해시와 `capture.buildProfile`은
+   실제 캡처 APK에 맞춘다. QA APK의 profile 표기는 `preview`다. 증거 준비가 APK·PNG에 대한 사람의
+   확인을 대신하지 않는다. QA APK로 구매·Firebase 등 라이브 서비스 동작을 검증하지 않는다.
+3. 아래 명령으로 원본 ZIP을 발급한다. `production_intent=evidence-only`(기본값)는 증거만 남긴다.
+   정식 자동 배포는 Play Console의 **기존 프로덕션 공개 버전, 대기 중 변경·심사, 관리형 게시**를
+   직접 확인한 검토자가 `production_intent=completed`와 확인한 단일
+   `production_baseline_version_code`를 함께 선택한다. 대기 중이거나 덮을 상태가 모호하면
+   `completed`를 선택하지 않는다. `draft` + baseline은 나중에 명시적으로 제출할 수 있는
+   프로덕션 초안만 승인하며 자동 재개하지 않는다.
+
+아래 placeholder는 실제 경로/ID로 바꾼다. 테스트의 synthetic PNG/manifest는 출시 증거가 아니다.
+캡처·발급·재개 사이에 main이 바뀌면 새 SHA로 다시 준비한다.
 
 같은 **검토자 본인**이 기존 GitHub 계정으로 다음을 수행한다. 실제 화면 검토와 고정된 입력 준비를
 마친 뒤 실행하며, 프로그램이 대신 수동 검토 사실을 만들어 넣지 않는다.
@@ -150,9 +161,23 @@ gh workflow run android-play-screenshot-evidence.yml \
   -f zip_sha256="$screenshot_zip_sha256" -f manual_review=true
 ```
 
-발급 run이 같은 head SHA에서 첫 attempt로 completed/success이며 exact screenshot artifact를
-발급했는지 확인한다. 해당 **구체적인 issuer run ID**를 다음 release 입력으로 전달한다. 최신 run
-자동 선택은 없다. 다음은 제출을 끈 후보 빌드 예시이며 실행 기록이 아니다.
+위 명령은 증거만 발급한다. 전체 프로덕션 업데이트 권한이 있고 Play 상태까지 직접 확인한 경우에만
+**같은 발급 명령**에 `-f production_intent=completed`와
+`-f production_baseline_version_code=<직접 확인한 양의 정수>`를 추가한다. 다시 Deploy를 누르지
+않는다. 새 `Deploy main` resume run이 issuer 완료 이벤트와 API를 대조한 다음, **동일 저장소,
+동일 SHA, main push, Deploy main의 workflow ID/path, 첫 attempt, 성공**이 모두 일치하는
+유일한 push run을 확인한다. 단독 `CI` run이나 다른 실행 성공은 인정하지 않는다. 이 확인과
+스크린샷 수신은 Play 키 사용 전에 이루어진다. 프로덕션 환경의 기존 승인 규칙은 적용된다.
+
+발급 직후 CI/QA가 진행 중이면 자동 재개는 차단되며 자동 재시도하지 않는다. 정확한 push run이
+첫 attempt에 성공하고 main도 그대로라면 사람이 원본 ZIP과 Console 상태를 재확인한 뒤 **발급
+workflow를 새로 실행**한다. 실패/취소/재실행된 push run은 새 main SHA가 필요하다. 증거
+artifact 만료 시에도 기존 캡처나 발급을 임의로 대체하지 않는다. main이 같고 정확한 APK와 원본
+ZIP, Play 승인 상태를 다시 확인할 수 있으면 새 issuer run으로 발급할 수 있다.
+
+아래는 exact issuer ID를 사용하는 수동 **서명 AAB 빌드만**의 예시다. 버전 번호는
+`apps/mobile/app.json`에서 가져오며 Play가 그 번호를 받아들인다는 의미는 아니다.
+`submit_to_play=false`는 Play 서비스 계정, Play API, Play edit를 사용하지 않는다.
 
 ```bash
 screenshot_issuer_run_id='<verified positive issuer run ID>'
@@ -162,12 +187,22 @@ gh workflow run android-play-production.yml \
   -f binary_update=false -f submit_to_play=false
 ```
 
-재사용 workflow 호출자도 `actions: read` 권한과 이 run ID를 명시적으로 전달한다. `deploy-main`은
-main push 시 CI를 실행하며, Android 후보는 수동 dispatch에서 `screenshot_evidence_run_id`가
-제공되고 CI가 성공한 경우에만 동일한 검증 workflow를 `submit_to_play=false`로 호출한다. 웹/API
-배포는 없다. Android workflow를 직접 호출할 때 입력이
-없거나 잘못되면 실패한다. `submit_to_play=false`여도 뒤의
-versionCode 할당은 Play edit를 생성하므로 dispatch는 읽기 전용 작업이 아니다. AAB 서명·실제
-binary 검사와 최종 Play 제출 승인은 이 screenshot 전달 검사와 별도다.
+### 실패·중복 처리
+
+| Summary | 다음 행동 |
+| --- | --- |
+| `WAITING_EVIDENCE` | 같은 SHA의 QA APK로 실제 캡처와 발급을 준비한다 |
+| `STALE_EVIDENCE` / `RELEASE_BLOCKED` | 현재 main, 첫 push attempt의 결과, issuer ID/만료 상태를 확인한다 |
+| `SIGNED_BUILD_ONLY` | Play 변경 없음. AAB 검증과 스토어 업로드를 구분한다 |
+| `FRESH_RUN_REQUIRED` | Actions의 Re-run을 누르지 않는다. 이전 업로드가 없음을 확인한 뒤 새 실행을 판단한다 |
+| `RECONCILE_PLAY` | 자동 재업로드 금지. 해당 track/SHA의 `android-play-upload-intent-<track>-<SHA>` 및 AAB digest/versionCode와 Play의 트랙·App Bundle Explorer·게시 개요를 대조한다 |
+| `PLAY_TRACK_VERIFIED` | Publisher API read-back 완료. 실제 심사 상태, 관리형 게시, 공개 버전은 Console에서 확인한다 |
+
+요청 직전에 90일 보존되는 upload intent를 생성하고, production/internal을 같은 동시성 그룹에서
+직렬화한다. 기존 intent가 있으면 실패하며 삭제하거나 덮어쓰지 않는다. 기한 만료, run 삭제,
+외부 Console 작업은 Actions 기록의 범위를 벗어난다. 자동화가 상태를 확인할 수 없는 과거 시도는
+항상 Play 표시와 대조하고, 새 versionCode를 찾아 같은 SHA를 반복 업로드하지 않는다. Push와 Play
+commit은 서로 다른 시스템이라 두 작업 사이를 원자적으로 잠글 수 없으며, commit 직전에도 main을
+재확인한다.
 
 이전 인수 문서의 기록은 `git show c20a031:docs/PLAY_UPLOAD_HANDOFF.md`에서 찾을 수 있다.

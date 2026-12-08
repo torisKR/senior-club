@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { act, createElement, useEffect, useRef, type ReactNode } from 'react';
+import { act, createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { createLife, type LifeState } from './life';
+import { todayKey } from '@/rpg/daily-reset';
+import { advanceSlowLetter, type LetterEvent, type SlowLetter } from '@/rpg/slow-letter';
+
+import { createLife, CROPS, type LifeState } from './life';
 
 const mocks = vi.hoisted(() => ({
-  state: null as unknown as { playerPos: { x: number; y: number }; mapId: string; life: LifeState },
+  state: null as unknown as { playerPos: { x: number; y: number }; mapId: string; life: LifeState; slowLetter?: SlowLetter },
   notices: [] as string[],
   failSave: false,
   acorns: 0,
@@ -21,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles },
   useWindowDimensions: () => ({ height: 568 }),
-  View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => createElement('div', { 'data-testid': testID }, children),
   ScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
   TextInput: () => null,
   Pressable: ({ children, testID, onPress, onPressIn, onPressOut, onLayout, disabled }: { children?: ReactNode; testID?: string; onPress?: (event: unknown) => void; onPressIn?: () => void; onPressOut?: () => void; onLayout?: (event: unknown) => void; disabled?: boolean }) => {
@@ -39,6 +42,17 @@ vi.mock('./play/play-sprites', () => ({ PLAY_SPRITES: {} }));
 vi.mock('@/components/game/game-icon', () => ({ GameIcon: () => null }));
 vi.mock('@/components/game/pixel-panel', () => ({ pixelFrameStyle: {} }));
 vi.mock('expo-image', () => ({ Image: () => null }));
+vi.mock('react-native-reanimated', () => ({
+  default: { View: ({ children }: { children?: ReactNode }) => createElement('div', null, children) },
+  useSharedValue: <T,>(initial: T) => useState(() => {
+    let value = initial;
+    return { get: () => value, set: (next: T) => { value = next; } };
+  })[0],
+  useAnimatedStyle: (style: () => unknown) => style(),
+  cancelAnimation: () => undefined,
+  withRepeat: (value: number) => value,
+  withTiming: (value: number) => value,
+}));
 vi.mock('@/components/ui', () => ({
   AppText: ({ children }: { children?: ReactNode }) => createElement('span', null, children),
   SeniorButton: ({ label, testID, onPress }: { label: string; testID: string; onPress: () => void }) =>
@@ -51,12 +65,26 @@ vi.mock('@/rpg/rpg-logic', () => ({
   FARM_PLOTS: [{ x: 10, y: 10 }],
   getVillageTile: (x: number, y: number) => ({ type: mocks.bench && x === 2 && y === 1 ? 'bench' : x === 1 && y === 1 ? 'dock' : mocks.water && x === 21 && y === 20 ? 'water' : 'grass' }),
 }));
-vi.mock('@/world/maps', () => ({ getMap: () => ({ id: 'field', buildings: [] }) }));
-vi.mock('@/rpg/rpg-sprites', () => ({ FISH_SPRITES: {}, FORAGE_SPRITES: {}, LIFE_PROP_SPRITES: {}, POSTCARDS: {} }));
-vi.mock('./explore', () => ({ FORAGE: { pebble: { name: '고운 조약돌', acorns: 3 } }, forageSpawns: () => mocks.spawns, photoSpotAt: () => mocks.spot }));
+vi.mock('@/world/maps', () => ({ getMap: () => ({ id: 'field', buildings: [] }), regionName: () => '청솔마을' }));
+vi.mock('@/rpg/rpg-sprites', () => ({
+  CROP_SPRITES: { lettuce: [1, 2, 3], pepper: [1, 2, 3], tomato: [1, 2, 3] },
+  FISH_SPRITES: {}, FORAGE_SPRITES: {}, LIFE_PROP_SPRITES: {}, POSTCARDS: {}, TILE_SPRITES: {},
+}));
+vi.mock('./explore', () => ({
+  FORAGE: { pebble: { name: '고운 조약돌', acorns: 3 }, scallop_shell: { name: '분홍 조개껍데기', acorns: 8 } },
+  forageSpawns: () => mocks.spawns,
+  photoSpotAt: () => mocks.spot,
+}));
 vi.mock('./use-world-active', () => ({ useWorldActive: () => mocks.active }));
 vi.mock('@/rpg/rpg-store', () => ({ useRpg: () => ({
   state: mocks.state,
+  updateSlowLetter: (event: LetterEvent) => {
+    if (mocks.failSave || !mocks.state.slowLetter) return false;
+    const progressed = advanceSlowLetter(mocks.state.slowLetter, event);
+    if (progressed === mocks.state.slowLetter) return false;
+    mocks.state.slowLetter = progressed;
+    return true;
+  },
   applyLife: (change: (current: { life: LifeState; acorns: number }) => { life: LifeState; acorns?: number } | null) => {
     if (mocks.failSave) return false;
     const next = change({ life: mocks.state.life, acorns: mocks.acorns });
@@ -76,6 +104,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mocks.state = { playerPos: { x: 1, y: 1 }, mapId: 'field', life: createLife() };
   mocks.notices = [];
+  mocks.triggerHaptic.mockClear();
   mocks.failSave = false;
   mocks.acorns = 0;
   mocks.active = true;
@@ -89,7 +118,7 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-it('keeps a failed planting retryable and saves watering and harvest only after success', async () => {
+it('keeps planting, watering, harvesting, and replanting in the same garden panel', async () => {
   const { useWorldActivities } = await import('./world-activities');
   mocks.state.playerPos = { x: 10, y: 9 };
   function Scene() {
@@ -112,34 +141,58 @@ it('keeps a failed planting retryable and saves watering and harvest only after 
   await press('plant-lettuce');
   expect(mocks.state.life.garden[0].cropId).toBeNull();
   expect(container.querySelector('[data-testid="celebration"]')?.textContent).toBe('null');
-  expect(mocks.notices.at(-1)).toContain('심지 못했어요');
+  expect(container.textContent).toContain('심지 못했어요');
   expect(container.querySelector('[data-testid="plant-lettuce"]')).not.toBeNull();
   mocks.failSave = false;
   await press('plant-lettuce');
   expect(mocks.state.life.garden[0].cropId).toBe('lettuce');
   expect(container.querySelector('[data-testid="celebration"]')?.textContent).toBe('1');
-  await refresh();
-  expect(container.textContent).toContain('물 주기');
-  await press('action');
+  expect(container.textContent).toContain('수확까지 약 2시간');
+  await press('garden-water');
   expect(mocks.state.life.garden[0].waterBonusMs).toBeGreaterThan(0);
+  expect(container.textContent).toContain('수확까지 약 1시간 30분');
+  expect(container.textContent).toContain('오늘 물을 줬어요');
   expect(container.querySelector('[data-testid="celebration"]')?.textContent).toBe('2');
   await press('finish-old');
   expect(container.querySelector('[data-testid="celebration"]')?.textContent).toBe('2');
-  await refresh();
   vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
   await act(async () => vi.advanceTimersByTime(30_000));
-  await refresh();
   expect(container.textContent).toContain('수확하기');
   mocks.failSave = true;
-  await press('action');
+  await press('garden-harvest');
   expect(mocks.state.life.garden[0].cropId).toBe('lettuce');
   expect(mocks.acorns).toBe(0);
-  expect(mocks.notices.at(-1)).toContain('수확을 저장하지 못했어요');
+  expect(container.textContent).toContain('수확을 저장하지 못했어요');
   mocks.failSave = false;
-  await press('action');
+  await press('garden-harvest');
   expect(mocks.state.life.garden[0].cropId).toBeNull();
   expect(mocks.state.life.items.lettuce).toBe(1);
   expect(mocks.acorns).toBeGreaterThan(0);
+  expect(container.textContent).toContain('상추를 수확했어요');
+  expect(container.querySelector('[data-testid="plant-tomato"]')).not.toBeNull();
+  await press('plant-tomato');
+  expect(mocks.state.life.garden[0].cropId).toBe('tomato');
+  expect(mocks.state.life.items.lettuce).toBe(1);
+});
+
+it('exposes harvest when the open garden panel crosses the ripe boundary', async () => {
+  const { useWorldActivities } = await import('./world-activities');
+  mocks.state.playerPos = { x: 10, y: 9 };
+  mocks.state.life.garden[0] = {
+    cropId: 'lettuce', plantedAtMs: Date.now() - CROPS.lettuce.growMs + 1000,
+    wateredDay: todayKey(), waterBonusMs: 0,
+  };
+  function Scene() {
+    const { action, overlay } = useWorldActivities(() => {});
+    return createElement('div', null,
+      action ? createElement('button', { 'data-testid': 'action', onClick: action.run }, action.label) : null,
+      overlay);
+  }
+  await act(async () => root.render(createElement(Scene)));
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="action"]')!.click());
+  expect(container.querySelector('[data-testid="garden-harvest"]')).toBeNull();
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(container.querySelector('[data-testid="garden-harvest"]')).not.toBeNull();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -207,6 +260,37 @@ it('allows a relaxed response to a bite and lets the player try again after a mi
   expect(container.textContent).toContain('물고기는 또 옵니다');
   expect(mocks.state.life.fishLog.minnow).toBe(1);
   expect(container.querySelector('[data-testid="btn-cast-again"]')).not.toBeNull();
+});
+
+it('does not require catching a fish for the letter and retries a missed-attempt save', async () => {
+  const { useWorldActivities } = await import('./world-activities');
+  mocks.state.slowLetter = { phase: 'chosen', activity: 'fishing', revision: 1 };
+  function Scene() {
+    const { action, overlay } = useWorldActivities(() => undefined);
+    return createElement('div', null,
+      action ? createElement('button', { 'data-testid': 'action', onClick: action.run }, action.label) : null, overlay);
+  }
+  const press = async (id: string) => {
+    const button = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+    expect(button, id).not.toBeNull();
+    await act(async () => button!.click());
+  };
+  await act(async () => root.render(createElement(Scene)));
+  await press('action');
+  await press('btn-cast-line');
+  await press('btn-end-activity');
+  await act(async () => vi.advanceTimersByTime(30_000));
+  expect(mocks.state.slowLetter.phase).toBe('chosen');
+  await press('action');
+  await press('btn-cast-line');
+  mocks.failSave = true;
+  await act(async () => vi.advanceTimersByTime(20_000));
+  expect(mocks.state.slowLetter.phase).toBe('chosen');
+  expect(container.textContent).toContain('편지에 이 시간을 남기지 못했어요');
+  mocks.failSave = false;
+  await press('btn-save-fishing-letter');
+  expect(mocks.state.slowLetter).toEqual({ phase: 'reply', outcome: { activity: 'fishing', fish: null } });
+  expect(mocks.state.life.fishLog).toEqual({});
 });
 
 it('pauses the bite window while the village is not active', async () => {
@@ -278,7 +362,7 @@ it('explains a failed photograph save and allows a retry', async () => {
   expect(mocks.state.life.photos.length).toBe(1);
 });
 
-it('allows resting without silently claiming a reward when saving fails', async () => {
+it('retries a rest in place and returns from scenery without another reward', async () => {
   const { useWorldActivities } = await import('./world-activities');
   mocks.bench = true;
   function Scene() {
@@ -291,13 +375,26 @@ it('allows resting without silently claiming a reward when saving fails', async 
   mocks.failSave = true;
   await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === '앉아 쉬기')!.click());
   expect(container.textContent).toContain('잠시 쉬어 가요');
+  expect(container.querySelector('[data-testid="btn-save-diary"]')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="btn-open-diary"]')!.click());
+  expect(container.querySelector('[data-testid="btn-save-diary"]')).not.toBeNull();
+  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === '일지 접기')!.click());
+  expect(container.querySelector('[data-testid="btn-save-diary"]')).toBeNull();
   expect(mocks.state.life.lastRestDay).toBeNull();
-  expect(mocks.notices.at(-1)).toContain('쉬기 보상을 저장하지 못했어요');
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="btn-end-activity"]')!.click());
+  expect(container.textContent).toContain('쉬기 보상을 저장하지 못했어요');
   mocks.failSave = false;
-  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === '앉아 쉬기')!.click());
+  await tap('btn-rest-retry');
   expect(mocks.state.life.lastRestDay).not.toBeNull();
-  expect(mocks.notices.at(-1)).toContain('한숨 돌렸어요');
+  expect(container.textContent).toContain('한숨 돌렸어요');
+  await tap('btn-rest-scenery');
+  expect(find('btn-open-diary')).toBeNull();
+  expect(find('btn-rest-scenery-back')).not.toBeNull();
+  await tap('btn-rest-scenery-back');
+  expect(container.textContent).toContain('한숨 돌렸어요');
+  await tap('btn-end-activity');
+  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === '앉아 쉬기')!.click());
+  expect(container.textContent).toContain('이미 쉬는 시간을 기록했어요');
+  expect(mocks.triggerHaptic).toHaveBeenCalledExactlyOnceWith('light');
 });
 
 function PlayScene({ useWorldActivities }: { useWorldActivities: typeof import('./world-activities').useWorldActivities }) {
@@ -323,7 +420,9 @@ it('plays fishing by casting on the water, hooking the bite and holding the reel
   await tap('fishing-water');
   await tap('btn-pull-line');
   expect(mocks.notices.at(-1)).toContain('아직이에요');
+  expect(container.textContent).toContain('아직이에요');
   await act(async () => vi.advanceTimersByTime(6000));
+  expect(find('fishing-bite-ripple')).not.toBeNull();
   await tap('btn-pull-line');
   // 챔질만으로는 끝나지 않고, 릴을 감아야 낚입니다.
   expect(mocks.state.life.fishLog.minnow).toBeUndefined();
@@ -333,6 +432,31 @@ it('plays fishing by casting on the water, hooking the bite and holding the reel
   await act(async () => vi.advanceTimersByTime(4000));
   expect(mocks.state.life.fishLog.minnow).toBe(1);
   expect(container.textContent).toContain('낚았어요');
+});
+
+it('does not keep reeling automatically after the fishing screen becomes active again', async () => {
+  const { useWorldActivities } = await import('./world-activities');
+  const render = () => act(async () => root.render(createElement(PlayScene, { useWorldActivities })));
+  const holdReel = () => act(async () => { find('btn-reel')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+  mocks.simple = false;
+  await render();
+  await tap('action');
+  await tap('fishing-water');
+  await act(async () => vi.advanceTimersByTime(6000));
+  await tap('btn-pull-line');
+  await holdReel();
+  await act(async () => vi.advanceTimersByTime(1000));
+  mocks.active = false;
+  await render();
+  await act(async () => vi.advanceTimersByTime(30_000));
+  mocks.active = true;
+  await render();
+  await act(async () => vi.advanceTimersByTime(2100));
+  expect(mocks.state.life.fishLog.minnow).toBeUndefined();
+  expect(find('btn-reel')?.textContent).toContain('꾹 눌러 감기');
+  await holdReel();
+  await act(async () => vi.advanceTimersByTime(2500));
+  expect(mocks.state.life.fishLog.minnow).toBe(1);
 });
 
 it('keeps a landed fish retryable when saving fails', async () => {
@@ -346,21 +470,31 @@ it('keeps a landed fish retryable when saving fails', async () => {
   expect(mocks.state.life.fishLog.minnow).toBeUndefined();
   expect(mocks.notices.at(-1)).toContain('저장이 잠시 막혀');
   expect(container.textContent).toContain('담지 못했어요');
+  expect(find('btn-cast-again')).toBeNull();
   mocks.failSave = false;
-  await tap('btn-keep-fish');
+  const keep = find('btn-keep-fish')!;
+  await act(async () => { keep.click(); keep.click(); });
   expect(mocks.state.life.fishLog.minnow).toBe(1);
   expect(container.textContent).toContain('도감에 새로 등록');
   expect(find('btn-keep-fish')).toBeNull();
 });
 
-it('offers fishing beside a water tile on any map, not only on a dock', async () => {
+it('offers coastal fishing beside water and saves the catch to the same journal', async () => {
   const { useWorldActivities } = await import('./world-activities');
+  mocks.state.mapId = 'seaside';
   mocks.state.playerPos = { x: 20, y: 20 };
   await act(async () => root.render(createElement(PlayScene, { useWorldActivities })));
   expect(find('action')).toBeNull();
   mocks.water = true;
   await act(async () => root.render(createElement(PlayScene, { useWorldActivities })));
   expect(find('action')?.textContent).toBe('낚싯대 던지기');
+  await tap('action');
+  expect(container.textContent).toContain('바닷가 낚시');
+  await tap('btn-cast-line');
+  await act(async () => vi.advanceTimersByTime(2000));
+  await tap('btn-pull-line');
+  expect(mocks.state.life.fishLog.goby).toBe(1);
+  expect(mocks.state.life.items.goby).toBe(1);
 });
 
 it('finds a foraged item by parting bushes, with a bonus pile and a retryable save', async () => {
@@ -380,15 +514,34 @@ it('finds a foraged item by parting bushes, with a bonus pile and a retryable sa
   mocks.failSave = true;
   await tap('forage-bush-0');
   expect(mocks.state.life.items.pebble).toBeUndefined();
-  expect(mocks.notices.at(-1)).toContain('채집을 저장하지 못했어요');
+  expect(container.textContent).toContain('아직 담지 못했어요');
   mocks.failSave = false;
-  await tap('btn-keep-forage');
+  const keep = find('btn-keep-forage')!;
+  await act(async () => { keep.click(); keep.click(); });
   expect(mocks.state.life.items.pebble).toBe(1);
   expect(mocks.acorns).toBe(6);
   expect(mocks.state.life.foraged.keys).toContain('field:5,5');
-  expect(mocks.notices.at(-1)).toContain('도감에 새로 등록');
+  expect(container.textContent).toContain('도감에 새로 등록');
   await act(async () => vi.advanceTimersByTime(2000));
-  expect(find('forage-bush-0')).toBeNull();
+  expect(find('btn-end-activity')?.textContent).toBe('바구니 닫기');
+  await tap('btn-end-activity');
+  expect(find('btn-end-activity')).toBeNull();
+});
+
+it('finds and records a new shell by brushing away the beach sand', async () => {
+  const { useWorldActivities } = await import('./world-activities');
+  mocks.state.mapId = 'seaside';
+  mocks.state.playerPos = { x: 5, y: 6 };
+  mocks.spawns = [{ key: '5,5', x: 5, y: 5, itemId: 'scallop_shell' }];
+  await act(async () => root.render(createElement(PlayScene, { useWorldActivities })));
+  expect(find('action')?.textContent).toBe('모래밭 살피기');
+  await tap('action');
+  expect(container.textContent).toContain('반짝이는 모래 더미');
+  await tap('forage-bush-0');
+  expect(container.textContent).toContain('분홍 조개껍데기를 찾았어요');
+  expect(mocks.state.life.items.scallop_shell).toBe(1);
+  expect(mocks.state.life.discovered).toContain('scallop_shell');
+  expect(mocks.state.life.foraged.keys).toContain('seaside:5,5');
 });
 
 it('reports play panels so the screen can switch the joystick off, but not for a rest', async () => {

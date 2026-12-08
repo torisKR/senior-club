@@ -89,23 +89,71 @@ function seed(overrides: Record<string, unknown> = {}) {
 describe('map transition movement', () => {
   it('rejects a delayed movement event from the previous map and preserves the new arrival after reload', async () => {
     await mount();
+    const fieldRevision = current.positionAnchor.revision;
     let staleMove = true;
     await act(async () => {
       expect(current.travelTo('seaside')).toBe(true);
-      staleMove = current.walkTo(5, 6, 'field');
+      staleMove = current.walkTo(5, 6, 'field', fieldRevision);
     });
     expect(staleMove).toBe(false);
     expect(current.state.mapId).toBe('seaside');
     expect(current.state.playerPos).toEqual({ x: 4, y: 6 });
-    await act(async () => { expect(current.walkTo(5, 6, 'seaside')).toBe(true); current.savePosition(); });
+    await act(async () => {
+      expect(current.walkTo(5, 6, 'seaside', current.positionAnchor.revision)).toBe(true);
+      current.savePosition();
+    });
     await unmount();
     await mount();
     expect(current.state.mapId).toBe('seaside');
     expect(current.state.playerPos).toEqual({ x: 5, y: 6 });
   });
+
+  it('rejects a queued joystick update from before an accessibility step on the same map', async () => {
+    await mount();
+    await act(async () => { expect(current.travelTo('seaside')).toBe(true); });
+    const revision = current.positionAnchor.revision;
+    await act(async () => {
+      expect(current.stepPlayer(1, 0)).toBe('moved');
+      expect(current.walkTo(4, 6, 'seaside', revision)).toBe(false);
+      current.savePosition();
+    });
+    expect(current.positionAnchor.revision).toBeGreaterThan(revision);
+    expect(current.state.playerPos).toEqual({ x: 5, y: 6 });
+    await unmount();
+    await mount();
+    expect(current.state.playerPos).toEqual({ x: 5, y: 6 });
+  });
 });
 
 describe('생활 기록 저장', () => {
+  it('commits the activity and letter together, with the old save intact on failure and restart', async () => {
+    seed({ completedChapterIds: ['chapter_1'], currentChapterId: 'chapter_2' });
+    await mount();
+    expect(current.state.slowLetter).toEqual({ phase: 'invited', dismissed: false });
+    await act(async () => { expect(current.updateSlowLetter({ kind: 'choose', activity: 'garden' })).toBe(true); });
+    const beforeWrite = fixtures.saved.get(KEY);
+    const completeGarden = () => current.applyLife(({ life }) => {
+      const planted = plantCrop(life, 0, 'lettuce', Date.now());
+      return planted ? { life: planted, letterEvent: { kind: 'activity', revision: 1, outcome: { activity: 'garden', crop: 'lettuce' } } } : null;
+    });
+    fixtures.failWrite = true;
+    await act(async () => { expect(completeGarden()).toBe(false); });
+    expect(fixtures.saved.get(KEY)).toBe(beforeWrite);
+    expect(current.state.slowLetter.phase).toBe('chosen');
+    expect(current.state.life.garden[0].cropId).toBeNull();
+    fixtures.failWrite = false;
+    await act(async () => { expect(completeGarden()).toBe(true); });
+    await act(async () => {
+      expect(current.updateSlowLetter({ kind: 'read_reply' })).toBe(true);
+      expect(current.updateSlowLetter({ kind: 'read_reply' })).toBe(false);
+    });
+    await unmount();
+    await mount();
+    expect(current.state.slowLetter).toEqual({ phase: 'complete', outcome: { activity: 'garden', crop: 'lettuce' } });
+    expect(current.state.life.garden[0].cropId).toBe('lettuce');
+    expect(current.state.currentChapterId).toBe('chapter_2');
+    expect(current.state.completedChapterIds).toEqual(['chapter_1']);
+  });
   it('keeps furniture and acorns consistent after a failed placement and restart', async () => {
     seed();
     await mount();

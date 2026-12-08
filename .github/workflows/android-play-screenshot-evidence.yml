@@ -24,6 +24,16 @@ on:
         required: true
         default: false
         type: boolean
+      production_baseline_version_code:
+        description: Required for draft or completed production intent; check the live version, pending changes, review and managed publishing in Play Console first
+        required: false
+        default: ''
+        type: string
+      production_intent:
+        description: Screenshot evidence only, manual production draft, or automatic full production release
+        default: evidence-only
+        type: choice
+        options: [evidence-only, draft, completed]
 
 permissions:
   contents: read
@@ -60,6 +70,8 @@ jobs:
           RELEASE_ASSET_ID: ${{ inputs.release_asset_id }}
           ZIP_SHA256: ${{ inputs.zip_sha256 }}
           MANUAL_REVIEW: ${{ inputs.manual_review }}
+          PRODUCTION_BASELINE_VERSION_CODE: ${{ inputs.production_baseline_version_code }}
+          PRODUCTION_INTENT: ${{ inputs.production_intent }}
         run: python3 -B .github/scripts/issue-play-screenshot-evidence.py
 
       - name: Issue original manifest and assetRoot

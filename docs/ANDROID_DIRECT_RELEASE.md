@@ -1,11 +1,33 @@
 # Android 직접 릴리스
 
-GitHub Actions의 [Android Play production workflow](../.github/workflows/android-play-production.yml)는 고정된 main 소스를 Expo Android prebuild와 Gradle `bundleRelease`로 빌드한다. `deploy-main.yml`의 수동 실행은 검토된 스크린샷 증거가 있을 때 후보 빌드만 요청하며 Play 제출을 실행하지 않는다.
+| 진입점 | 결과 | Play 변경 |
+| --- | --- | --- |
+| `main` push | [Deploy main](../.github/workflows/deploy-main.yml)이 기존 CI를 실행한 뒤 같은 SHA의 설치용 QA APK를 만든다 | Play API, 환경, 키를 사용하지 않는다 |
+| 사람의 스크린샷 발급 (`evidence-only`, 기본값) | [issuer](../.github/workflows/android-play-screenshot-evidence.yml)가 검토 원본과 receipt를 보존한다 | 없음 |
+| issuer의 `completed` 승인 | 같은 SHA의 첫 Deploy main push 성공과 최신 main을 확인하고 [production workflow](../.github/workflows/android-play-production.yml)를 자동 재개한다 | 확인한 프로덕션 baseline이 그대로일 때 전체 출시 요청 |
+| manual production/Deploy main/internal (기본 제출 끔) | 같은 SHA 증거를 사용해 업로드 키로 서명한 AAB를 검증한다 | Play API에 접속하지 않는다. versionCode는 `apps/mobile/app.json` 값으로, 업로드 가능 번호라는 뜻이 아니다 |
+| manual explicit upload | production은 승인한 `draft` 또는 `completed` intent와 일치해야 한다. internal은 internal draft만 만든다 | 트랙 상태 확인 후 해당 트랙만 변경 |
 
-모든 모드는 동일한 스크린샷 증거와 production preflight를 요구한다. [인수 문서](PLAY_UPLOAD_HANDOFF.md)의 절차에 따라 사람이 고정 SHA의 화면과 여섯 항목을 직접 검토하고 같은 계정으로 업로드·발급한 결과를 사용한다. 자동 검사나 미리보기로 사람의 검토를 대신하지 않는다.
+APK 설치·캡처, 증거 발급, 재시도 절차는 [Play 업로드 인수 문서](PLAY_UPLOAD_HANDOFF.md)에 있다.
+QA APK는 작업 SHA의 Expo prebuild와 Gradle `assembleRelease`로 만든 독립 실행 빌드다. 템플릿
+디버그 인증서와 동작하지 않는 Firebase fixture를 사용하므로 출시 서명·라이브 SDK 검증에는 쓰지
+않는다. 같은 패키지가 Play 서명으로 이미 설치된 기기는 데이터 손실을 피하기 위해 그대로 두고
+별도 QA 기기를 사용한다.
 
-`play-store-production` 환경에는 기존 업로드 키의 `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_UPLOAD_CERT_SHA256`과 앱에 권한이 있는 `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, Android Firebase 클라이언트의 `GOOGLE_SERVICES_JSON_BASE64`가 필요하다. 값은 로그나 저장소에 넣지 않는다. 게임은 이전 API·웹 주소 또는 Kakao 인증 키를 요구하지 않는다.
+서명 AAB는 기존 업로드 키의 `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_UPLOAD_CERT_SHA256`과 Firebase Android
+클라이언트의 `GOOGLE_SERVICES_JSON_BASE64`가 필요하다. Play 쓰기를 명시적으로 요청한 경우만 해당
+환경의 앱 전용 `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`을 사용한다. 프로덕션 환경은 보호된
+`main`에 한정한다. 기존 Environment 승인 조건은 그대로 적용된다.
 
-워크플로는 Play 이력과 비교해 새 versionCode를 할당하고, AAB의 패키지·버전·권한·광고 동의 설정·정책 URL·서명 및 업로드 인증서를 검증한다. 제출할 때에는 같은 AAB 바이트와 Play의 응답을 재확인한다. 빌드, 업로드, 검토 제출, 승인과 실제 공개는 서로 다른 상태다.
+제출 모드는 대상 트랙을 읽은 뒤 Play의 번들·APK·트랙 이력이 모두 반영된 새 versionCode를 할당한다.
+빌드 후에는 패키지·버전·권한·광고 동의 설정·정책 URL·서명 및 업로드 인증서를 검증한다. 프로덕션
+트랙은 사람이 승인한 단일 `completed` versionCode와 정확히 일치해야 한다. draft는 기존
+completed 항목을 유지한 채 추가하고, completed는 일치한 안정 버전만 교체한다. draft·진행 중
+롤아웃·중지된 롤아웃·여러 프로덕션 버전·읽기 실패는 자동으로 덮어쓰지 않는다. 기존 등록정보
+변경을 추가하지 않는다.
 
-검토된 증거 run ID와 공개 출시 권한이 준비된 뒤, production workflow의 `binary_update=true` 및 `submit_to_play=true`는 production 완료 배포를 요청한다. 중간 실패나 결과가 불명확하면 Play 상태를 먼저 확인하고 같은 업로드를 무작정 반복하지 않는다.
+라이브 업로드는 workflow 간 직렬화와 track/SHA 단위 intent artifact로 보호한다. API 응답
+전후의 AAB 바이트, 버전, 트랙을 대조하며, 커밋이 요청된 뒤 결과가 모호해도 재전송하지 않는다.
+Publisher API track read-back은 심사 제출, 승인, 관리형 게시 해제, 사용자에게 공개된 것을
+증명하지 않는다. 이 상태는 Play Console에서 별도로 확인한다.

@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, AppState, PanResponder, StyleSheet, View, type AccessibilityActionEvent, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import { AppState, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnUI } from 'react-native-worklets';
 
-import { joystickVector } from './joystick-direction';
+import { joystickVector, STOPPED_JOYSTICK } from './joystick-direction';
 
 type StepDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -22,16 +25,14 @@ const DELTAS: Record<StepDirection, { dx: number; dy: number; label: string }> =
  * 화면 위 버튼·대화창은 이 층보다 위에 있어 그대로 눌립니다. onStep 은 TalkBack 한 칸 걷기입니다.
  */
 export function VirtualJoystick({
-  onVector,
-  onRelease,
+  vector,
   onStep,
   disabled = false,
   reduceMotion = null,
   restLeft = 16,
   restBottom = 16,
 }: {
-  onVector: (x: number, y: number) => void;
-  onRelease: () => void;
+  vector: SharedValue<{ x: number; y: number }>;
   onStep: (dx: number, dy: number) => void;
   disabled?: boolean;
   reduceMotion?: boolean | null;
@@ -39,78 +40,83 @@ export function VirtualJoystick({
   restLeft?: number;
   restBottom?: number;
 }) {
-  const [thumb] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }));
-  const handlers = useRef({ onVector, onRelease });
-  const active = useRef(false);
-  const disabledRef = useRef(disabled);
-  const reduceMotionRef = useRef(reduceMotion);
-  const area = useRef<React.ComponentRef<typeof View>>(null);
-  const areaOrigin = useRef({ x: 0, y: 0 });
-  const [areaHeight, setAreaHeight] = useState(0);
-  // 누른 자리(영역 기준 dp). null 이면 쉼 자리에 그립니다.
-  const [touchOrigin, setTouchOrigin] = useState<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    handlers.current = { onVector, onRelease };
-  }, [onVector, onRelease]);
-  useEffect(() => {
-    reduceMotionRef.current = reduceMotion;
-    if (reduceMotion !== false && !active.current) {
-      thumb.stopAnimation();
-      thumb.setValue({ x: 0, y: 0 });
-    }
-  }, [reduceMotion, thumb]);
+  const thumbX = useSharedValue(0);
+  const thumbY = useSharedValue(0);
+  const areaHeight = useSharedValue(0);
+  const touchOrigin = useSharedValue<{ x: number; y: number } | null>(null);
+  const enabled = useSharedValue(!disabled);
 
   const stopGesture = useCallback((animate: boolean) => {
-    if (!active.current) return;
-    active.current = false;
-    setTouchOrigin(null);
-    handlers.current.onVector(0, 0);
-    handlers.current.onRelease();
-    if (animate && reduceMotionRef.current === false) Animated.spring(thumb, { toValue: { x: 0, y: 0 }, useNativeDriver: true }).start();
-    else thumb.setValue({ x: 0, y: 0 });
-  }, [thumb]);
+    'worklet';
+    touchOrigin.set(null);
+    vector.set(STOPPED_JOYSTICK);
+    thumbX.set(animate ? withSpring(0) : 0);
+    thumbY.set(animate ? withSpring(0) : 0);
+  }, [touchOrigin, vector, thumbX, thumbY]);
 
   useEffect(() => {
-    disabledRef.current = disabled;
-    if (disabled) stopGesture(false);
-  }, [disabled, stopGesture]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') stopGesture(false);
-    });
+    const syncInput = (status: string | null) => {
+      scheduleOnUI((canUse: boolean) => {
+        'worklet';
+        enabled.set(canUse);
+        if (!canUse) stopGesture(false);
+      }, !disabled && (status === null || status === 'active'));
+    };
+    syncInput(AppState.currentState ?? null);
+    const subscription = AppState.addEventListener('change', syncInput);
     return () => {
       subscription.remove();
-      stopGesture(false);
+      syncInput('inactive');
     };
-  }, [stopGesture]);
+  }, [disabled, enabled, stopGesture]);
 
-  // eslint-disable-next-line react-hooks/refs -- 렌더 중이 아니라 PanResponder 콜백에서만 ref를 읽습니다.
-  const [responder] = useState(() =>
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => !disabledRef.current,
-      onMoveShouldSetPanResponder: () => !disabledRef.current,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (event: GestureResponderEvent) => {
-        if (disabledRef.current) return;
-        thumb.stopAnimation();
-        thumb.setValue({ x: 0, y: 0 });
-        active.current = true;
-        const { pageX, pageY } = event.nativeEvent;
-        setTouchOrigin({ x: pageX - areaOrigin.current.x, y: pageY - areaOrigin.current.y });
-      },
-      onPanResponderMove: (_, gesture) => {
-        if (!active.current) return;
-        const length = Math.hypot(gesture.dx, gesture.dy);
-        const scale = length > MAX_TRAVEL ? MAX_TRAVEL / length : 1;
-        thumb.setValue({ x: gesture.dx * scale, y: gesture.dy * scale });
-        const vector = joystickVector(gesture.dx, gesture.dy, MAX_TRAVEL);
-        handlers.current.onVector(vector.x, vector.y);
-      },
-      onPanResponderRelease: () => stopGesture(true),
-      onPanResponderTerminate: () => stopGesture(false),
-    }),
-  );
+  const gesture = useMemo(() => Gesture.Pan()
+    .enabled(!disabled)
+    .maxPointers(1)
+    .minDistance(1)
+    .shouldCancelWhenOutside(false)
+    .onBegin(({ x, y }) => {
+      'worklet';
+      if (!enabled.get()) return;
+      thumbX.set(0);
+      thumbY.set(0);
+      touchOrigin.set({ x, y });
+    })
+    .onUpdate(({ x, y, numberOfPointers }) => {
+      'worklet';
+      const origin = touchOrigin.get();
+      if (!enabled.get() || !origin) return;
+      if (numberOfPointers !== 1) {
+        stopGesture(false);
+        return;
+      }
+      const dx = x - origin.x;
+      const dy = y - origin.y;
+      const length = Math.hypot(dx, dy);
+      const scale = length > MAX_TRAVEL ? MAX_TRAVEL / length : 1;
+      thumbX.set(dx * scale);
+      thumbY.set(dy * scale);
+      vector.set(joystickVector(dx, dy, MAX_TRAVEL));
+    })
+    .onFinalize((_event, success) => {
+      'worklet';
+      if (touchOrigin.get()) stopGesture(success && reduceMotion === false);
+    }), [disabled, enabled, reduceMotion, stopGesture, thumbX, thumbY, touchOrigin, vector]);
+
+  const baseStyle = useAnimatedStyle(() => {
+    const origin = touchOrigin.get();
+    const height = areaHeight.get();
+    return {
+      opacity: height === 0 ? 0 : origin ? 1 : 0.55,
+      transform: [
+        { translateX: origin ? origin.x - BASE_SIZE / 2 : restLeft },
+        { translateY: origin ? origin.y - BASE_SIZE / 2 : height - restBottom - BASE_SIZE },
+      ],
+    };
+  });
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: thumbX.get() }, { translateY: thumbY.get() }],
+  }));
 
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (disabled) return;
@@ -118,34 +124,31 @@ export function VirtualJoystick({
     if (delta) onStep(delta.dx, delta.dy);
   };
 
-  const onAreaLayout = (event: LayoutChangeEvent) => {
-    setAreaHeight(event.nativeEvent.layout.height);
-    area.current?.measureInWindow?.((x: number, y: number) => { areaOrigin.current = { x, y }; });
-  };
-  const center = touchOrigin ?? { x: restLeft + BASE_SIZE / 2, y: areaHeight - restBottom - BASE_SIZE / 2 };
-
   return (
-    <View ref={area} testID="joystick-area" style={StyleSheet.absoluteFill} onLayout={onAreaLayout} {...responder.panHandlers}>
-    <View
-      testID="virtual-joystick"
-      pointerEvents="box-none"
-      style={[styles.base, { left: center.x - BASE_SIZE / 2, top: center.y - BASE_SIZE / 2 }, !touchOrigin && styles.resting, areaHeight === 0 && styles.hidden]}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityState={{ disabled }}
-      accessibilityLabel="이동 조이스틱"
-      accessibilityHint="원하는 방향으로 끌고 있으면 걷습니다. 화면 읽기 도구의 동작 메뉴에서 방향을 선택하면 한 칸 이동합니다."
-      accessibilityActions={(Object.keys(DELTAS) as StepDirection[]).map((name) => ({ name, label: DELTAS[name].label }))}
-      onAccessibilityAction={onAccessibilityAction}>
-      <Animated.View pointerEvents="none" style={[styles.thumb, { transform: thumb.getTranslateTransform() }]} />
-    </View>
-    </View>
+    <GestureDetector gesture={gesture} touchAction="none">
+      <View collapsable={false} testID="joystick-area" style={StyleSheet.absoluteFill}
+        onLayout={({ nativeEvent }) => areaHeight.set(nativeEvent.layout.height)}>
+        <Animated.View
+          testID="virtual-joystick"
+          pointerEvents="box-none"
+          style={[styles.base, baseStyle]}
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityState={{ disabled }}
+          accessibilityLabel="이동 조이스틱"
+          accessibilityHint="원하는 방향으로 끌고 있으면 걷습니다. 화면 읽기 도구의 동작 메뉴에서 방향을 선택하면 한 칸 이동합니다."
+          accessibilityActions={(Object.keys(DELTAS) as StepDirection[]).map((name) => ({ name, label: DELTAS[name].label }))}
+          onAccessibilityAction={onAccessibilityAction}>
+          <Animated.View pointerEvents="none" style={[styles.thumb, thumbStyle]} />
+        </Animated.View>
+      </View>
+    </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    position: 'absolute',
+    position: 'absolute', left: 0, top: 0,
     width: BASE_SIZE,
     height: BASE_SIZE,
     borderRadius: BASE_SIZE / 2,
@@ -155,9 +158,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // 쉬는 동안은 옅게: 어디를 눌러도 된다는 안내 역할만 합니다.
-  resting: { opacity: 0.55 },
-  hidden: { opacity: 0 },
   thumb: {
     width: THUMB_SIZE,
     height: THUMB_SIZE,

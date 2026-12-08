@@ -2,16 +2,17 @@ import { Image } from 'expo-image';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
-import { PixelRadius } from '@/components/game/pixel-theme';
+import { PixelPalette, PixelRadius } from '@/components/game/pixel-theme';
 import { AppText } from '@/components/ui';
-import { FontWeights } from '@/constants/theme';
+import { FontWeights, Spacing } from '@/constants/theme';
 import { FX_MANIFEST } from '@/fx/fx-manifest';
 import { PixelFx } from '@/fx/pixel-fx';
 
+import { ArcadeBoardRim } from './arcade-board-rim';
 import type { AlkkagiStone } from './arcade-logic';
 import {
-  ALKKAGI_BOARD_SIZE, ALKKAGI_FRAME_MS, ALKKAGI_MAX_PULL, ALKKAGI_MIN_PULL, ALKKAGI_RADIUS, assistAim, predictFirstHit,
-  pullPower, shotFromPull, type AlkkagiFirstHit, type AlkkagiHit, type AlkkagiShot,
+  ALKKAGI_BOARD_SIZE, ALKKAGI_FRAME_MS, ALKKAGI_MAX_PULL, ALKKAGI_RADIUS,
+  previewAlkkagiAim, pullPower, shotFromPull, type AlkkagiAim, type AlkkagiFirstHit, type AlkkagiHit, type AlkkagiShot,
 } from './alkkagi-physics';
 import { isDoubleKnockoutAim } from './alkkagi-tuning';
 
@@ -21,20 +22,18 @@ const MIN_TOUCH = 48;
  * 돌 위·아래 빈 판을 쓸어 넘기는 손가락은 돌을 잡지 않습니다.
  */
 const GRAB_RADIUS = ALKKAGI_RADIUS * 1.1;
-/** 부딪힐 돌이 없을 때 조준 점선 길이 (판 단위) */
-const AIM_LENGTH = 60;
 const AIM_DOT_GAP = 6;
-const AIM_MIN_DOTS = 7;
 /** 맞은 돌이 밀려 나갈 방향을 보여 주는 점 */
 const TARGET_DOTS = 3;
 const FADE_FRAMES = 6;
-const IMPACT_SCALE = 0.85;
+const IMPACT_SCALE = 0.42;
 const MAX_IMPACTS = 4;
 
 export interface AlkkagiPlayback {
   key: number;
   frames: AlkkagiStone[][];
   hits: AlkkagiHit[];
+  playerRestFrame: number;
   aiStartFrame: number | null;
 }
 
@@ -57,8 +56,8 @@ export interface AlkkagiBoardProps {
   celadon: boolean;
   /** 이야기 시련 돕기: 지금 조준으로 일석이조가 나오면 "일석이조 각"을 글자로 알려 줍니다. */
   doubleHint?: boolean;
-  /** 버튼으로 튕길 때의 힘(0~1). 일석이조 각 안내에 씁니다. */
-  buttonPower?: number;
+  buttonAim: AlkkagiAim | null;
+  buttonDoubleAngle: boolean;
   onSelectStone: (stone: AlkkagiStone) => void;
   onFlick: (shot: AlkkagiShot) => void;
   /** 끌기 시작/끝 — 끄는 동안 화면 스크롤을 잠급니다. */
@@ -66,20 +65,27 @@ export interface AlkkagiBoardProps {
   /** 짧게 당겼다 놓아 튕기기를 취소했을 때 */
   onDragCancel: () => void;
   onHit: () => void;
+  onPlayerRest: () => void;
   onOpponentStart: () => void;
   onPlaybackDone: () => void;
 }
 
 interface Drag { stone: AlkkagiStone; pullX: number; pullY: number }
-interface Aim { x: number; y: number; dirX: number; dirY: number; hit: AlkkagiFirstHit | null }
 
-/** 조준 점선: 처음 부딪히는 자리까지(없으면 AIM_LENGTH) 점을 찍습니다. */
-function aimDots(aim: Aim, unit: number) {
-  const end = aim.hit ? Math.hypot(aim.hit.x - aim.x, aim.hit.y - aim.y) : AIM_LENGTH;
-  const count = Math.max(AIM_MIN_DOTS, Math.round(end / AIM_DOT_GAP));
+export function alkkagiAimLabel(aim: AlkkagiAim): string {
+  if (aim.hit) {
+    const id = aim.hit.targetId;
+    return `${id.startsWith('p') ? '내 흑석 ★' : '상대 백석 ◎'}${id.slice(1)}에 먼저 닿을 수 있어요.`;
+  }
+  return aim.leavesBoard ? '내 돌이 판 밖으로 나갈 수 있어요.' : '다른 돌에 닿기 전에 멈춰요.';
+}
+
+/** 조준 점선은 첫 충돌, 정지 또는 판의 끝까지만 표시합니다. */
+function aimDots(from: AlkkagiStone, aim: AlkkagiAim, unit: number) {
+  const count = Math.round(aim.length / AIM_DOT_GAP);
   return Array.from({ length: count }, (_, index) => {
-    const along = (end * (index + 1)) / (count + 1);
-    return { key: index, left: (aim.x + aim.dirX * along) * unit, top: (aim.y + aim.dirY * along) * unit };
+    const along = (aim.length * (index + 1)) / (count + 1);
+    return { key: index, left: (from.x + aim.dirX * along) * unit, top: (from.y + aim.dirY * along) * unit };
   });
 }
 
@@ -122,8 +128,24 @@ function StoneFace({ stone, diameter, celadon, art }: { stone: AlkkagiStone; dia
   );
 }
 
+const BoardSurface = React.memo(function BoardSurface({ image }: { image: number }) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} accessible={false}>
+      <Image source={image} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} />
+      <View style={styles.woodTint} />
+      {Array.from({ length: 9 }, (_, index) => (
+        <React.Fragment key={index}>
+          <View style={[styles.gridVertical, { left: `${10 + index * 10}%` }]} />
+          <View style={[styles.gridHorizontal, { top: `${10 + index * 10}%` }]} />
+        </React.Fragment>
+      ))}
+      <ArcadeBoardRim />
+    </View>
+  );
+});
+
 export function AlkkagiBoard(props: AlkkagiBoardProps) {
-  const { art, size, stones, playback, dragEnabled, locked, shooterId, targetId, celadon, doubleHint = false, buttonPower = 1 } = props;
+  const { art, size, stones, playback, dragEnabled, locked, shooterId, targetId, celadon, doubleHint = false, buttonAim, buttonDoubleAngle } = props;
   const unit = size / ALKKAGI_BOARD_SIZE;
   const diameter = ALKKAGI_RADIUS * 2 * unit;
   const touch = Math.max(MIN_TOUCH, diameter);
@@ -143,6 +165,7 @@ export function AlkkagiBoard(props: AlkkagiBoardProps) {
       if (index < MAX_IMPACTS) setImpact({ key: playback.key * 100 + index, x: hit.x, y: hit.y });
     }, hit.frame * ALKKAGI_FRAME_MS));
     if (playback.aiStartFrame !== null) {
+      timers.push(setTimeout(() => latest.current.onPlayerRest(), playback.playerRestFrame * ALKKAGI_FRAME_MS));
       timers.push(setTimeout(() => latest.current.onOpponentStart(), playback.aiStartFrame * ALKKAGI_FRAME_MS));
     }
     const animation = Animated.timing(progress, {
@@ -205,26 +228,16 @@ export function AlkkagiBoard(props: AlkkagiBoardProps) {
   });
 
   const shooter = stones.find((stone) => stone.id === shooterId && stone.alive);
-  const target = stones.find((stone) => stone.id === targetId && stone.alive);
   const dragPower = drag ? pullPower(drag.pullX, drag.pullY) : 0;
   const pullLength = drag ? Math.hypot(drag.pullX, drag.pullY) : 0;
-  const armed = pullLength >= ALKKAGI_MIN_PULL;
-  let aimFrom: AlkkagiStone | null = null;
-  let aimDir: { dirX: number; dirY: number } | null = null;
-  if (drag && armed) {
-    aimFrom = drag.stone;
-    aimDir = assistAim(stones, drag.stone, -drag.pullX / pullLength, -drag.pullY / pullLength);
-  } else if (!dragEnabled && !playback && !locked && shooter && target) {
-    const distance = Math.hypot(target.x - shooter.x, target.y - shooter.y) || 1;
-    aimFrom = shooter;
-    aimDir = { dirX: (target.x - shooter.x) / distance, dirY: (target.y - shooter.y) / distance };
-  }
-  const aim: Aim | null = aimFrom && aimDir
-    ? { x: aimFrom.x, y: aimFrom.y, ...aimDir, hit: predictFirstHit(stones, aimFrom, aimDir.dirX, aimDir.dirY) }
-    : null;
-  // 시련에서만 미리 굴려 봅니다(한 번에 세 번 계산). 자유 대국에서는 계산하지 않습니다.
-  const doubleAngle = doubleHint && aim !== null && aimFrom !== null
-    && isDoubleKnockoutAim(stones, aimFrom.id, aim.dirX, aim.dirY, drag ? dragPower : buttonPower);
+  const dragShot = drag ? shotFromPull(stones, drag.stone, drag.pullX, drag.pullY) : null;
+  const aimFrom = drag?.stone ?? shooter;
+  const aim = drag
+    ? dragShot && previewAlkkagiAim(stones, drag.stone, dragShot)
+    : !dragEnabled && !playback && !locked ? buttonAim : null;
+  const doubleAngle = drag
+    ? doubleHint && Boolean(aim?.hit && isDoubleKnockoutAim(stones, drag.stone.id, aim.dirX, aim.dirY, dragPower))
+    : Boolean(aim && buttonDoubleAngle);
   const pullScale = pullLength > ALKKAGI_MAX_PULL ? ALKKAGI_MAX_PULL / pullLength : 1;
 
   const stoneStyle = (stone: AlkkagiStone) => [
@@ -237,109 +250,109 @@ export function AlkkagiBoard(props: AlkkagiBoardProps) {
   const stoneLabel = (stone: AlkkagiStone) => `${stone.owner === 'player' ? '내 흑석' : '상대 백석'} ${stone.id.slice(1)}번`;
 
   return (
-    <View
-      testID="alkkagi-board"
-      {...responder.panHandlers}
-      accessibilityLabel={dragEnabled ? '알까기 바둑판. 내 흑석을 누른 채 뒤로 당겼다 놓으면 튕겨 나갑니다.' : '알까기 바둑판'}
-      style={[styles.boardFrame, { width: size, height: size }]}>
-      <View pointerEvents={dragEnabled ? 'none' : 'box-none'} style={StyleSheet.absoluteFill}>
-        <Image source={art.board} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} />
-        {Array.from({ length: 9 }, (_, index) => (
-          <React.Fragment key={`grid-${index}`}>
-            <View pointerEvents="none" style={[styles.gridVertical, { left: `${10 + index * 10}%` }]} />
-            <View pointerEvents="none" style={[styles.gridHorizontal, { top: `${10 + index * 10}%` }]} />
-          </React.Fragment>
-        ))}
+    <View style={styles.boardAndPower}>
+      <View
+        testID="alkkagi-board"
+        {...responder.panHandlers}
+        accessibilityLabel={dragEnabled ? '알까기 바둑판. 내 흑석을 누른 채 뒤로 당겼다 놓으면 튕겨 나갑니다.' : '알까기 바둑판'}
+        style={[styles.boardFrame, { width: size, height: size }]}>
+        <View pointerEvents={dragEnabled ? 'none' : 'box-none'} style={StyleSheet.absoluteFill}>
+          <BoardSurface image={art.board} />
 
-        {aim ? aimDots(aim, unit).map((dot) => (
-          <View key={`aim-${dot.key}`} testID={`alkkagi-aim-dot-${dot.key}`} pointerEvents="none" style={[styles.aimDot, { left: dot.left, top: dot.top }]} />
-        )) : null}
-        {aim?.hit ? (
-          <>
+          {aim && aimFrom ? aimDots(aimFrom, aim, unit).map((dot) => (
+            <View key={`aim-${dot.key}`} testID={`alkkagi-aim-dot-${dot.key}`} pointerEvents="none" style={[styles.aimDot, { left: dot.left, top: dot.top }]} />
+          )) : null}
+          {aim?.hit ? (
+            <>
+              <View
+                testID="alkkagi-aim-ghost"
+                pointerEvents="none"
+                style={[styles.aimGhost, { width: diameter, height: diameter, borderRadius: diameter / 2, left: aim.hit.x * unit - diameter / 2, top: aim.hit.y * unit - diameter / 2 }]}
+              />
+              {targetDots(aim.hit, stones, unit).map((dot) => (
+                <View key={`push-${dot.key}`} testID={`alkkagi-aim-push-${dot.key}`} pointerEvents="none" style={[styles.pushDot, { left: dot.left, top: dot.top }]} />
+              ))}
+            </>
+          ) : null}
+          {aim && aimFrom && !aim.hit && !aim.leavesBoard ? (
+            <View testID="alkkagi-aim-stop" pointerEvents="none" style={[styles.aimStop, {
+              left: (aimFrom.x + aim.dirX * aim.length) * unit, top: (aimFrom.y + aim.dirY * aim.length) * unit,
+            }]} />
+          ) : null}
+          {drag && pullLength > 0 ? (
             <View
-              testID="alkkagi-aim-ghost"
+              testID="alkkagi-pull-handle"
               pointerEvents="none"
-              style={[styles.aimGhost, { width: diameter, height: diameter, borderRadius: diameter / 2, left: aim.hit.x * unit - diameter / 2, top: aim.hit.y * unit - diameter / 2 }]}
+              style={[styles.pullHandle, { left: (drag.stone.x + drag.pullX * pullScale) * unit, top: (drag.stone.y + drag.pullY * pullScale) * unit }]}
             />
-            {targetDots(aim.hit, stones, unit).map((dot) => (
-              <View key={`push-${dot.key}`} testID={`alkkagi-aim-push-${dot.key}`} pointerEvents="none" style={[styles.pushDot, { left: dot.left, top: dot.top }]} />
-            ))}
-          </>
-        ) : null}
-        {drag && pullLength > 0 ? (
-          <View
-            testID="alkkagi-pull-handle"
-            pointerEvents="none"
-            style={[styles.pullHandle, { left: (drag.stone.x + drag.pullX * pullScale) * unit, top: (drag.stone.y + drag.pullY * pullScale) * unit }]}
-          />
-        ) : null}
+          ) : null}
 
-        {tracks ? tracks.map((track) => (
-          <Animated.View
-            key={track.stone.id}
-            pointerEvents="none"
-            style={[styles.stoneAnchor, { opacity: track.opacity, transform: [{ translateX: track.x }, { translateY: track.y }] }]}>
-            <View style={[stoneStyle(track.stone), { marginLeft: -touch / 2, marginTop: -touch / 2 }]}>
-              <StoneFace stone={track.stone} diameter={diameter} celadon={celadon} art={art} />
-            </View>
-          </Animated.View>
-        )) : stones.filter((stone) => stone.alive).map((stone) => (
-          <Pressable
-            key={stone.id}
-            testID={`alkkagi-stone-${stone.id}`}
-            accessibilityRole="button"
-            accessibilityLabel={stoneLabel(stone)}
-            accessibilityState={{ selected: !dragEnabled && (shooterId === stone.id || targetId === stone.id) }}
-            onPress={() => props.onSelectStone(stone)}
-            style={[...stoneStyle(stone), { left: stone.x * unit - touch / 2, top: stone.y * unit - touch / 2 }]}>
-            <StoneFace stone={stone} diameter={diameter} celadon={celadon} art={art} />
-          </Pressable>
-        ))}
+          {tracks ? tracks.map((track) => (
+            <Animated.View
+              key={track.stone.id}
+              pointerEvents="none"
+              style={[styles.stoneAnchor, { opacity: track.opacity, transform: [{ translateX: track.x }, { translateY: track.y }] }]}>
+              <View style={[stoneStyle(track.stone), { marginLeft: -touch / 2, marginTop: -touch / 2 }]}>
+                <StoneFace stone={track.stone} diameter={diameter} celadon={celadon} art={art} />
+              </View>
+            </Animated.View>
+          )) : stones.filter((stone) => stone.alive).map((stone) => (
+            <Pressable
+              key={stone.id}
+              testID={`alkkagi-stone-${stone.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={stoneLabel(stone)}
+              accessibilityState={{ selected: !dragEnabled && (shooterId === stone.id || targetId === stone.id) }}
+              onPress={() => props.onSelectStone(stone)}
+              style={[...stoneStyle(stone), { left: stone.x * unit - touch / 2, top: stone.y * unit - touch / 2 }]}>
+              <StoneFace stone={stone} diameter={diameter} celadon={celadon} art={art} />
+            </Pressable>
+          ))}
 
-        {impact ? (
-          <PixelFx
-            key={impact.key}
-            name="impact"
-            scale={IMPACT_SCALE}
-            onDone={() => setImpact(null)}
-            style={{
-              position: 'absolute',
-              left: impact.x * unit - (FX_MANIFEST.impact.frameWidth * IMPACT_SCALE) / 2,
-              top: impact.y * unit - (FX_MANIFEST.impact.frameHeight * IMPACT_SCALE) / 2,
-            }}
-          />
-        ) : null}
-
-        {drag ? (
-          <View testID="alkkagi-drag-power" style={styles.powerBadge} pointerEvents="none">
-            <AppText variant="bodyStrong" style={styles.powerBadgeText}>
-              {!armed ? '여기서 놓으면 취소 · 더 길게 당기면 튕겨요'
-                : doubleAngle ? `★ 일석이조 각! 힘 ${Math.round(dragPower * 100)}% · 지금 놓으세요`
-                  : `힘 ${Math.round(dragPower * 100)}% · 놓으면 튕겨요`}
-            </AppText>
-          </View>
-        ) : doubleAngle ? (
-          <View testID="alkkagi-double-hint" style={styles.powerBadge} pointerEvents="none">
-            <AppText variant="bodyStrong" style={styles.powerBadgeText}>★ 일석이조 각!</AppText>
-          </View>
-        ) : null}
+          {impact ? (
+            <PixelFx
+              key={impact.key}
+              name="impact"
+              scale={IMPACT_SCALE}
+              onDone={() => setImpact(null)}
+              style={{
+                position: 'absolute',
+                left: impact.x * unit - (FX_MANIFEST.impact.frameWidth * IMPACT_SCALE) / 2,
+                top: impact.y * unit - (FX_MANIFEST.impact.frameHeight * IMPACT_SCALE) / 2,
+              }}
+            />
+          ) : null}
+        </View>
       </View>
+      {drag ? (
+        <View testID="alkkagi-drag-power" style={styles.powerBadge} pointerEvents="none">
+          <AppText variant="bodyStrong" style={styles.powerBadgeText}>
+            {!dragShot ? '여기서 놓으면 취소 · 더 길게 당기면 튕겨요'
+              : doubleAngle ? `★ 일석이조 각! 힘 ${Math.round(dragPower * 100)}% · 지금 놓으세요`
+                : `힘 ${Math.round(dragPower * 100)}% · 놓으면 튕겨요`}
+          </AppText>
+          {aim && !doubleAngle ? <AppText variant="caption" style={styles.powerBadgeText}>{alkkagiAimLabel(aim)}</AppText> : null}
+        </View>
+      ) : doubleAngle ? (
+        <View testID="alkkagi-double-hint" style={styles.powerBadge} pointerEvents="none">
+          <AppText variant="bodyStrong" style={styles.powerBadgeText}>★ 일석이조 각!</AppText>
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  boardAndPower: { alignItems: 'center', gap: Spacing.xs },
   boardFrame: {
-    alignSelf: 'center',
     borderRadius: PixelRadius,
     overflow: 'hidden',
-    borderWidth: 3,
-    borderColor: '#6E4228',
     backgroundColor: '#D8B384',
     position: 'relative',
   },
-  gridVertical: { position: 'absolute', top: '10%', bottom: '10%', width: 1, backgroundColor: '#86552F' },
-  gridHorizontal: { position: 'absolute', left: '10%', right: '10%', height: 1, backgroundColor: '#86552F' },
+  woodTint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(92, 54, 29, 0.17)' },
+  gridVertical: { position: 'absolute', top: '10%', bottom: '10%', width: StyleSheet.hairlineWidth, backgroundColor: PixelPalette.ink },
+  gridHorizontal: { position: 'absolute', left: '10%', right: '10%', height: StyleSheet.hairlineWidth, backgroundColor: PixelPalette.ink },
   stoneAnchor: { position: 'absolute', left: 0, top: 0, width: 0, height: 0 },
   stoneBase: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   stoneLabel: { position: 'absolute', fontSize: 12, lineHeight: 17, fontFamily: FontWeights.strong },
@@ -355,9 +368,13 @@ const styles = StyleSheet.create({
   selectedTargetRing: { borderWidth: 3.5, borderColor: '#C2410C', borderStyle: 'dashed' },
   aimDot: {
     position: 'absolute', width: 10, height: 10, marginLeft: -5, marginTop: -5, borderRadius: 5,
-    backgroundColor: '#F0BF4F', borderWidth: 2, borderColor: '#182620',
+    backgroundColor: '#FFE282', borderWidth: 2, borderColor: PixelPalette.outline,
   },
   aimGhost: { position: 'absolute', borderWidth: 2, borderStyle: 'dashed', borderColor: '#182620', backgroundColor: 'rgba(252, 249, 242, 0.35)' },
+  aimStop: {
+    position: 'absolute', width: 14, height: 14, marginLeft: -7, marginTop: -7,
+    backgroundColor: '#F0BF4F', borderWidth: 2, borderColor: '#182620', transform: [{ rotate: '45deg' }],
+  },
   pushDot: {
     position: 'absolute', width: 8, height: 8, marginLeft: -4, marginTop: -4,
     backgroundColor: '#C2410C', borderWidth: 1, borderColor: '#FCF9F2', transform: [{ rotate: '45deg' }],
@@ -367,8 +384,8 @@ const styles = StyleSheet.create({
     borderWidth: 3, borderColor: '#182620', backgroundColor: 'rgba(252, 249, 242, 0.7)',
   },
   powerBadge: {
-    position: 'absolute', top: 6, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 4,
-    borderRadius: PixelRadius, backgroundColor: '#182620', borderWidth: 2, borderColor: '#F0BF4F',
+    alignSelf: 'stretch', paddingHorizontal: 12, paddingVertical: 6,
+    borderRadius: PixelRadius, backgroundColor: PixelPalette.dialogue, borderWidth: 2, borderColor: PixelPalette.gold,
   },
-  powerBadgeText: { color: '#FCF9F2' },
+  powerBadgeText: { color: PixelPalette.dialogueText, textAlign: 'center' },
 });

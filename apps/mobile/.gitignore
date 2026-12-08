@@ -23,6 +23,7 @@ expo-env.d.ts
 # Firebase Android client configuration (supply through an EAS file secret)
 google-services.json
 google-services-*.json
+GoogleService-Info*.plist
 
 # Google Play service-account credentials (never commit)
 google-service-account.json
@@ -57,6 +58,5 @@ yarn-error.*
 
 example
 
-# generated native folders
-/ios
+# Android is generated. The iOS project and scheme are tracked for Xcode Cloud.
 /android

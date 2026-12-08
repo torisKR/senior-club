@@ -19,6 +19,7 @@ API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/
 UPLOAD = 'https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/' + PACKAGE
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 POLICY_SOURCE = Path(__file__).resolve().parent.parent / 'src/config/public-policy-url.js'
+AUTHORIZATION = Path(__file__).resolve().parents[3] / '.github/scripts/authorize-play-resume.py'
 JS_BUNDLE_PATH = 'base/assets/index.android.bundle'
 REQUIRED = ['ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS',
             'ANDROID_KEY_PASSWORD', 'ANDROID_UPLOAD_CERT_SHA256']
@@ -95,6 +96,13 @@ class Play:
             codes.extend(x['versionCode'] for x in self.request('GET', root + '/' + endpoint).get(field, []))
         return codes
 
+    def track(self, edit, track):
+        result = self.request('GET', f'{API}/edits/{edit}/tracks/{track}')
+        releases = result.get('releases', [])
+        if result.get('track') != track or not isinstance(releases, list):
+            raise ValueError('RECONCILE_PLAY: track state unavailable')
+        return releases
+
 
 def validate_manifest(xml, code, version):
     # Input is bundletool output from our local build, not arbitrary XML; reject DTDs too.
@@ -165,7 +173,107 @@ def validate():
     print('PASS exact signed AAB package, version, consent, privacy policy URL and certificate')
 
 
+def release_name(sha):
+    if not re.fullmatch(r'[0-9a-f]{40}', sha or ''):
+        raise ValueError('Expected full release source SHA')
+    # TrackRelease.name is limited to 50 characters; keep the full 40-char SHA.
+    return 'sc-' + sha
+
+
+def preserved_releases(current, track, baseline, name):
+    # PUT replaces the entire releases array. Only a known single completed
+    # production release can be superseded, never an active rollout or draft.
+    for release in current:
+        if not isinstance(release, dict):
+            raise ValueError('RECONCILE_PLAY: invalid track release')
+        if release.get('name') == name:
+            raise ValueError('RECONCILE_PLAY: this source SHA already has a Play release')
+        codes = release.get('versionCodes')
+        if (release.get('status') != 'completed' or 'userFraction' in release
+                or not isinstance(codes, list) or not codes
+                or any(not isinstance(c, str) or not re.fullmatch(r'[1-9][0-9]{0,9}', c)
+                       or int(c) > 2100000000 for c in codes)):
+            raise ValueError('RECONCILE_PLAY: a draft, staged, halted or unrecognized release is present')
+    if track == 'production' and (len(current) != 1 or current[0]['versionCodes'] != [baseline]):
+        raise ValueError('RECONCILE_PLAY: production does not match the human-reviewed completed baseline')
+    return current
+
+
+def track_equal(actual, expected):
+    # Publisher may reorder releases/version codes or insert the optional
+    # default priority. Do not ignore any non-default release state.
+    def normalized(releases):
+        records = []
+        for release in releases:
+            record = dict(release)
+            record['versionCodes'] = sorted(record['versionCodes'])
+            if record.get('inAppUpdatePriority') == 0:
+                record.pop('inAppUpdatePriority')
+            records.append(json.dumps(record, sort_keys=True))
+        return sorted(records)
+    return normalized(actual) == normalized(expected)
+
+
+def build_record(evidence):
+    prior = json.loads((evidence / 'validated-build.json').read_text())
+    if hashlib.sha256((evidence / 'app-release.aab').read_bytes()).hexdigest() != prior['sha256']:
+        raise ValueError('Validated artifact changed; refusing upload')
+    if (prior.get('commit') != os.environ['GITHUB_SHA'] or prior.get('runId') != os.environ['GITHUB_RUN_ID']
+            or prior.get('versionCode') != int(os.environ['ANDROID_VERSION_CODE'])):
+        raise ValueError('Validated artifact belongs to another source, run or versionCode')
+    return prior
+
+
+def intent(record, track, status):
+    return dict(record, track=track, status=status, releaseName=release_name(record['commit']),
+                issuerRunId=os.environ['SCREENSHOT_EVIDENCE_RUN_ID'],
+                ciRunId=os.environ.get('CI_RUN_ID', ''), statusMeaning='upload intent only')
+
+
+def append_summary(evidence):
+    def read(name):
+        file = evidence / name
+        return json.loads(file.read_text()) if file.is_file() else {}
+    build, intent_record, release = [read(name) for name in (
+        'validated-build.json', 'upload-intent.json', 'play-release.json')]
+    if release:
+        state = 'PLAY_TRACK_VERIFIED'
+        next_action = 'Verify pending changes, review, managed publishing and public availability in Play Console.'
+    elif intent_record:
+        state = 'RECONCILE_PLAY'
+        next_action = 'Do not retry before checking Play track, App Bundle Explorer and the upload-intent receipt.'
+    elif build and os.environ.get('SUBMIT_TO_PLAY') != 'true':
+        state = 'SIGNED_BUILD_ONLY'
+        next_action = 'No Play access. This source versionCode is not verified against Play history.'
+    else:
+        state = 'NO_BUNDLE_UPLOAD'
+        next_action = 'Read the first failed step. Check for earlier upload intents before dispatching a fresh run.'
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+        output.write(f"### {state}\n\nAndroid · `{os.environ['GITHUB_REPOSITORY']}` · "
+                     f"source `{os.environ['GITHUB_SHA']}` · issuer `{os.environ.get('SCREENSHOT_EVIDENCE_RUN_ID', '')}`\n\n")
+        if build:
+            output.write(f"AAB versionCode `{build['versionCode']}` · SHA-256 `{build['sha256']}`\n\n")
+        if intent_record:
+            output.write(f"Requested track/status `{intent_record['track']}/{intent_record['status']}`\n\n")
+        output.write(f"{next_action}\n")
+
+
+def recheck_source():
+    subprocess.run([sys.executable, '-B', str(AUTHORIZATION), 'current'], check=True)
+
+
+def allocate_output(code):
+    with open(os.environ['GITHUB_ENV'], 'a') as output:
+        output.write(f'ANDROID_VERSION_CODE={code}\n')
+    print(f'Allocated versionCode {code}')
+
+
 def main(action):
+    if action == 'summary':
+        directory = os.environ.get('EVIDENCE_DIR')
+        if directory:
+            append_summary(Path(directory))
+        return
     if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
         raise ValueError('Workflow reruns forbidden; reconcile unknown uploads and dispatch a fresh run')
     if action == 'check-signing':
@@ -174,54 +282,85 @@ def main(action):
     if action == 'validate':
         validate()
         return
-    if action == 'upload':
+    if action == 'allocate' and os.environ.get('SUBMIT_TO_PLAY') != 'true':
+        code = json.loads(Path('app.json').read_text())['expo']['android']['versionCode']
+        if type(code) is not int or not 1 <= code <= 2100000000:
+            raise ValueError('Invalid source versionCode for no-submit build')
+        allocate_output(code)
+        return
+    if action in ('intent', 'upload'):
         if os.environ.get('SUBMIT_TO_PLAY') != 'true':
             raise ValueError('Explicit submit authorization required')
-        policy(os.environ['PLAY_TRACK'], os.environ['PLAY_STATUS'])
         evidence = Path(os.environ['EVIDENCE_DIR'])
-        prior = json.loads((evidence / 'validated-build.json').read_text())
-        if hashlib.sha256((evidence / 'app-release.aab').read_bytes()).hexdigest() != prior['sha256']:
-            raise ValueError('Validated artifact changed; refusing upload')
+        track, status = os.environ['PLAY_TRACK'], os.environ['PLAY_STATUS']
+        policy(track, status)
+        prior = build_record(evidence)
+        expected_intent = intent(prior, track, status)
+        marker = evidence / 'upload-intent.json'
+        if action == 'intent':
+            with marker.open('x') as output:
+                json.dump(expected_intent, output, indent=2)
+            return
+        if json.loads(marker.read_text()) != expected_intent:
+            raise ValueError('Upload intent does not match the exact validated AAB')
         validate()  # Revalidate the exact bytes immediately before network access.
+        if build_record(evidence) != prior:
+            raise ValueError('Exact AAB revalidation differs from the upload intent')
+        recheck_source()
     elif action != 'allocate':
         raise ValueError('Unknown action')
+    track, status = os.environ['PLAY_TRACK'], os.environ['PLAY_STATUS']
+    policy(track, status)
+    name = release_name(os.environ['GITHUB_SHA'])
+    baseline = ''
+    if track == 'production':
+        proof = json.loads(Path(os.environ['VERIFIED_SCREENSHOT_PROVENANCE']).read_text())
+        baseline = proof.get('productionBaselineVersionCode', '')
+        if (proof.get('productionIntent') != status or proof.get('headSha') != os.environ['GITHUB_SHA']
+                or not re.fullmatch(r'[1-9][0-9]{0,9}', baseline) or int(baseline) > 2100000000):
+            raise ValueError('Missing human-reviewed production baseline')
     play = Play()
     edit = play.request('POST', API + '/edits', {})['id']
     root = API + '/edits/' + edit
-    committed = False
+    commit_attempted = False
     try:
+        current = preserved_releases(play.track(edit, track), track, baseline, name)
         codes = play.codes(edit)
         if action == 'allocate':
-            code = next_code(codes, time.time())
-            with open(os.environ['GITHUB_ENV'], 'a') as output:
-                output.write(f'ANDROID_VERSION_CODE={code}\n')
-            print(f'Allocated versionCode {code}')
+            allocate_output(next_code(codes, time.time()))
             return
-        evidence = Path(os.environ['EVIDENCE_DIR'])
-        record = json.loads((evidence / 'validated-build.json').read_text())
-        code = record['versionCode']
+        code = prior['versionCode']
         if code <= max([0] + [int(c) for c in codes]):
             raise ValueError('versionCode no longer newer than Play; do not upload')
         data = (evidence / 'app-release.aab').read_bytes()
+        if hashlib.sha256(data).hexdigest() != prior['sha256']:
+            raise ValueError('Validated artifact changed; refusing upload')
         result = play.request('POST', UPLOAD + '/edits/' + edit + '/bundles?uploadType=media', data, 'application/octet-stream')
-        if int(result['versionCode']) != code or result.get('sha256') != record['sha256']:
-            raise ValueError('Play returned different artifact identity')
-        track, status = os.environ['PLAY_TRACK'], os.environ['PLAY_STATUS']
-        play.request('PUT', root + '/tracks/' + track, {'track': track, 'releases': [{'versionCodes': [str(code)], 'status': status}]})
+        if int(result['versionCode']) != code or result.get('sha256') != prior['sha256']:
+            raise ValueError('RECONCILE_PLAY: Play returned different artifact identity')
+        release = {'name': name, 'versionCodes': [str(code)], 'status': status}
+        desired = (current if status == 'draft' else []) + [release]
+        play.request('PUT', root + '/tracks/' + track, {'track': track, 'releases': desired})
+        if not track_equal(play.track(edit, track), desired):
+            raise ValueError('RECONCILE_PLAY: updated Play edit does not match the intended track state')
         play.request('POST', root + ':validate', {})
+        recheck_source()
+        # A lost commit response is ambiguous. Keep the durable upload marker
+        # and do not delete or retry the edit after invoking the commit.
+        commit_attempted = True
         play.request('POST', root + ':commit', {})
-        committed = True
         verification = play.request('POST', API + '/edits', {})['id']
         try:
-            actual = play.request('GET', API + '/edits/' + verification + '/tracks/' + track)
-            if not any(r.get('versionCodes') == [str(code)] and r.get('status') == status for r in actual.get('releases', [])):
-                raise ValueError('Committed release read-back mismatch')
-            (evidence / 'play-release.json').write_text(json.dumps({'track': track, 'status': status, **record}, indent=2) + '\n')
+            actual = play.track(verification, track)
+            if not track_equal(actual, desired):
+                raise ValueError('RECONCILE_PLAY: committed track read-back mismatch')
+            (evidence / 'play-release.json').write_text(json.dumps(
+                dict(prior, track=track, status=status, releaseName=name), indent=2) + '\n')
         finally:
             play.request('DELETE', API + '/edits/' + verification)
         print('PASS Play committed exact artifact and release read-back verified')
     finally:
-        if not committed:
+        if not commit_attempted:
             play.request('DELETE', root)
 
 
