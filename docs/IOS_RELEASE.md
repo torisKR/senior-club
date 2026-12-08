@@ -1,14 +1,14 @@
 # 시니어클럽 첫 iOS 출시
 
-iPhone 대상. 마케팅 버전은 `apps/mobile/app.json`에서 확인한다. 첫 iOS 출시 범위에는 마을의 AdMob 배너와 영구 광고 제거·꾸미기 3종이 포함된다. iOS App Store Connect 앱 레코드, 서명 팀, 판매 상품, AdMob 앱·광고 단위 및 RevenueCat Apple 앱은 저장소에서 확인되지 않았다. 아래 환경변수에는 실제 각 콘솔에서 확인한 값을 넣는다. Android 패키지, 광고와 결제 식별자 및 Android 배포 경로는 그대로다.
+iPhone 대상. 마케팅 버전은 `apps/mobile/app.json`에서 확인한다. 첫 iOS 출시 범위에는 마을의 AdMob 배너와 영구 광고 제거·꾸미기 3종이 포함된다. [App Store Connect 앱 레코드](https://appstoreconnect.apple.com/apps/6844457258/distribution/ios/version/inflight)와 [iOS AdMob 배너](https://admob.google.com/v2/apps/2787129523/adunits/list)를 만들었다. 아직 심사 제출이나 광고 게재를 뜻하지 않는다. Android 패키지와 기존 광고·결제 식별자는 그대로다.
 
 ## 운영 입력값
 
 | Xcode Cloud 환경변수 | 확인할 위치와 값 |
 | --- | --- |
-| `SENIOR_CLUB_IOS_BUNDLE_ID` | 서명 팀에 등록된 명시적 Apple Bundle ID. App Store Connect의 Senior Club 앱 레코드와 일치 |
-| `EXPO_PUBLIC_ADMOB_IOS_APP_ID` | iOS AdMob 앱의 `ca-app-pub-…~…` App ID |
-| `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` | 같은 iOS AdMob 앱에 속한 `ca-app-pub-…/…` 배너 광고 단위 ID |
+| `SENIOR_CLUB_IOS_BUNDLE_ID` | `com.toris.seniorclub` (Apple 팀 `THK98GGA2Z`, 앱 ID `6844457258`) |
+| `EXPO_PUBLIC_ADMOB_IOS_APP_ID` | `ca-app-pub-3004906966180197~2787129523` |
+| `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` | `ca-app-pub-3004906966180197/7472479995` |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | 동일 Bundle ID의 RevenueCat Apple 앱 공개 SDK 키 `appl_…`. 비밀 API 키 아님 |
 | `EXPO_PUBLIC_IOS_IAP_REMOVE_ADS` | 광고 제거, App Store 비소모성 상품 ID |
 | `EXPO_PUBLIC_IOS_IAP_NACRE_PUTTER` | 매화 나전 퍼터, App Store 비소모성 상품 ID |
@@ -21,7 +21,7 @@ iPhone 대상. 마케팅 버전은 `apps/mobile/app.json`에서 확인한다. �
 
 1. 같은 저장소·브랜치를 Apple 팀의 Xcode Cloud에 연결한다. 프로젝트는 `apps/mobile/ios/app.xcworkspace`를 사용하고 공유 스킴은 `SeniorClub`, 작업은 iOS Archive / Release를 선택한다. 지원되는 Xcode 이미지와 Cloud Managed Signing을 선택하고 App Store Connect 앱 레코드와 일치하는지 확인한다. 공유 스킴에는 네이티브 테스트 타깃이 없다.
 2. 앱 연결을 로컬 Xcode에서 시작해야 하면 위 운영 입력값을 세션에 설정한 후 저장소에서 `node apps/mobile/ios/ci_scripts/prepare_release.cjs`를 실행한다. 이 스크립트는 공개 값만 담는 두 개의 무시된 로컬 설정을 생성한다. Release 타깃에서 등록 Bundle ID가 보이는지 확인하고 App Store Connect 앱을 연결한다. 로컬 설치가 필요할 때도 루트에서 `pnpm install --frozen-lockfile`, `apps/mobile/ios`에서 `pod install` 순서를 따른다.
-3. Cloud 워크플로 환경에도 위 8개 값을 넣는다. `ci_post_clone.sh`가 Node 24/26, 저장소 루트의 pnpm 9.14.2 고정 설치와 iOS의 CocoaPods 설치를 처리한다. 빌드 번호는 선택적 `SENIOR_CLUB_IOS_BUILD_NUMBER`, Cloud의 `CI_BUILD_NUMBER`, 로컬 `app.json`의 iOS build number 순으로 정한다. 첫 등록 이후 이미 업로드한 번호와 중복되지 않게 한다. 최초 CocoaPods 해석 전에는 `Podfile.lock`이 없다. 첫 성공 설치와 빌드 뒤 생성된 lock을 검토해 저장소에 추가하면 이후 Cloud의 CocoaPods 설치는 `--deployment`로 고정된다.
+3. Cloud 워크플로 환경에도 위 8개 값을 넣는다. `ci_post_clone.sh`가 Node 24/26, 저장소 루트의 pnpm 9.14.2 고정 설치와 iOS의 CocoaPods 설치를 처리한다. 빌드 번호는 선택적 `SENIOR_CLUB_IOS_BUILD_NUMBER`, Cloud의 `CI_BUILD_NUMBER`, 로컬 `app.json`의 iOS build number 순으로 정한다. Cloud의 CocoaPods 설치는 저장소의 `Podfile.lock`과 `--deployment`를 사용한다. 시작 조건은 `main` 변경으로 설정하고 이미 업로드한 빌드 번호와 중복되지 않는지 확인한다.
 4. 빌드 단계는 실제 Bundle ID와 AdMob App ID가 CLI 설정과 다르면 Archive를 중단한다. Cloud는 Archive의 plist 및 JS 번들도 점검한다. 먼저 TestFlight 내부 테스트로 검증한다. Archive 성공과 TestFlight 배포는 앱·IAP 심사 제출을 뜻하지 않는다.
 
 Expo는 Debug에만 iOS 전용 Google 테스트 광고 설정과 로컬 전용 Bundle ID를 제공한다. Debug에서도 배너 요청은 광고 제거 상품의 비소유 및 UMP 허용을 확인한 뒤에만 한다. StoreKit 테스트 환경과 별도 SKU가 없으면 배너와 결제가 보이지 않는 것이 정상이다. 테스트 광고 단위와 개발용 Bundle ID는 Release에 들어갈 수 없다. Xcode Cloud가 사용하는 iOS 프로젝트는 추적 대상이므로 `expo prebuild --clean`으로 덮어쓰지 않는다. 새 Expo 버전에서 재생성이 필요하면 별도 생성물을 대조해 네이티브 변경, 공유 스킴 및 Cloud 훅을 유지한다. Android prebuild는 기존 방식이다.
@@ -32,4 +32,4 @@ Expo는 Debug에만 iOS 전용 Google 테스트 광고 설정과 로컬 전용 B
 - **구매** — StoreKit 2의 현재 권한이 소유 기준이다. 구매를 승인받으면 로컬에는 Apple 거래 ID만 저장한다. 확인된 미완료 거래와 상품이 일치할 때만 앱이 `finishTransaction`을 호출하며 결제 완료와 마감은 RevenueCat 응답에 의존하지 않는다. RevenueCat은 `MY_APP` / StoreKit 2로 설정하고 미완료 신규 거래를 마감 전에 관측한다. 명시적 복원 버튼만 `AppStore.sync`를 부르며 이후 현재 권한을 다시 확인한다. 앱 시작 시 계정 인증을 요구하지 않는다. 구매 취소·대기·승인, 가격, 중복 구매 방지, 4종의 실제 복원, 앱 재실행·오프라인·환불, 구매 후 광고가 사라지는 동작을 iPhone의 Apple Sandbox/TestFlight에서 확인한다. 같은 Apple 계정의 복원만 지원하고 Android 구매를 iOS로 이전하지 않는다.
 - **개인정보와 심사** — iOS 출시에서는 Firebase Analytics SDK의 네이티브 연결과 설정 UI를 제외한다. 공개 개인정보 처리방침에 Apple 결제·복원, 광고·동의 및 RevenueCat 처리 내용을 추가한다. App Privacy 응답은 비개인화 플래그 하나를 근거로 작성하지 않고 실제 광고 SDK·RevenueCat 수집, 연결·추적 및 UMP 운영 설정을 확인한 후 입력한다. App Review에는 명인전당의 플러스와 청솔 공방 구매·복원 위치를 남긴다. 광고 게재, 실제 구매/복원, TestFlight 업로드, 심사 제출 및 공개 여부를 별도로 기록한다.
 
-현재 이 문서는 구현과 실행 절차만 제공한다. 서명 Archive, TestFlight, 실기기와 콘솔의 상태를 확인했다는 기록이 아니다.
+서명 Archive, TestFlight 및 실기기 검증은 별도로 완료해야 한다.
