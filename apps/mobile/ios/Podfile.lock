@@ -2292,7 +2292,7 @@ DEPENDENCIES:
   - "ExpoLogBox (from `../../../node_modules/.pnpm/@expo+log-box@58.0.15_@expo+dom-webview@58.0.2_expo@58.0.23_react-native@0.88.1_@babel+core@7_wtcpymwrhk4itfjdf2im5m6ilm/node_modules/@expo/log-box`)"
   - "ExpoModulesCore (from `../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core`)"
   - "ExpoModulesJSI (from `../../../node_modules/.pnpm/expo-modules-jsi@58.0.22_react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0_n27whertj42vkyu67dpoq7glyq/node_modules/expo-modules-jsi/apple`)"
-  - "ExpoModulesWorklets (from `../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core/ExpoModulesWorklets.podspec`)"
+  - "ExpoModulesWorklets (from `../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core`)"
   - "ExpoModulesWorkletsAdapter (from `../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core`)"
   - "ExpoRouter (from `../../../node_modules/.pnpm/expo-router@58.0.30_5nfz6h4h7tilwpvffr7lygzwmy/node_modules/expo-router/ios`)"
   - "ExpoSecureStore (from `../../../node_modules/.pnpm/expo-secure-store@58.0.2_expo@58.0.23/node_modules/expo-secure-store/ios`)"
@@ -2452,7 +2452,7 @@ EXTERNAL SOURCES:
   ExpoModulesJSI:
     :path: "../../../node_modules/.pnpm/expo-modules-jsi@58.0.22_react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0_n27whertj42vkyu67dpoq7glyq/node_modules/expo-modules-jsi/apple"
   ExpoModulesWorklets:
-    :podspec: "../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core/ExpoModulesWorklets.podspec"
+    :path: "../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core"
   ExpoModulesWorkletsAdapter:
     :path: "../../../node_modules/.pnpm/expo-modules-core@58.0.30_react-native-worklets@0.13.1_@babel+core@7.29.13_@react-native+metr_rapffqodbesbsj6jepzw57uroa/node_modules/expo-modules-core"
   ExpoRouter:
