@@ -10,12 +10,12 @@ iPhone 대상. 마케팅 버전은 `apps/mobile/app.json`에서 확인한다. �
 | `EXPO_PUBLIC_ADMOB_IOS_APP_ID` | `ca-app-pub-3004906966180197~2787129523` |
 | `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` | `ca-app-pub-3004906966180197/7472479995` |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | 동일 Bundle ID의 RevenueCat Apple 앱 공개 SDK 키 `appl_…`. 비밀 API 키 아님 |
-| `EXPO_PUBLIC_IOS_IAP_REMOVE_ADS` | 광고 제거, App Store 비소모성 상품 ID |
-| `EXPO_PUBLIC_IOS_IAP_NACRE_PUTTER` | 매화 나전 퍼터, App Store 비소모성 상품 ID |
-| `EXPO_PUBLIC_IOS_IAP_CELADON_STONES` | 청자 은별 바둑알, App Store 비소모성 상품 ID |
-| `EXPO_PUBLIC_IOS_IAP_PLUM_TILES` | 매화 자개 패두리, App Store 비소모성 상품 ID |
+| `EXPO_PUBLIC_IOS_IAP_REMOVE_ADS` | `seniorclub.remove_ads` (광고 제거) |
+| `EXPO_PUBLIC_IOS_IAP_NACRE_PUTTER` | `seniorclub.cosmetic.nacre_putter` (매화 나전 퍼터) |
+| `EXPO_PUBLIC_IOS_IAP_CELADON_STONES` | `seniorclub.cosmetic.celadon_stones` (청자 은별 바둑알) |
+| `EXPO_PUBLIC_IOS_IAP_PLUM_TILES` | `seniorclub.cosmetic.plum_tiles` (매화 자개 패두리) |
 
-앱 레코드의 숫자 Apple ID와 서명 팀은 Xcode Cloud 앱 연결 및 AdMob 스토어 연결에서 별도로 확인한다. App Store 상품 ID는 실제 등록 또는 확보한 매핑을 쓴다. 재사용 여부를 추정하지 않으며 가격·통화는 StoreKit을 통해 표시한다. 계약·세금·뱅킹 상태, 상품 가격과 판매 지역, 심사용 스크린샷·설명 및 첫 앱 버전에 4종 상품을 첨부하는 절차는 App Store Connect에서 완료한다. RevenueCat Apple 앱에 동일한 상품을 등록하고 RevenueCat이 요구하는 App Store Connect 인앱 구입 키(.p8), Key ID·Issuer ID 및 필요한 App Store 서버 알림 연동을 구성한다. 비밀 키·인증서·프로비저닝 파일은 이 저장소나 `EXPO_PUBLIC_*`에 넣지 않는다.
+App Store Connect에 비소모성 상품 초안 4종을 등록했다. 가격·통화는 StoreKit을 통해 표시한다. 계약·세금·뱅킹 상태, 상품 가격과 판매 지역, 심사용 스크린샷·설명 및 첫 앱 버전에 4종 상품을 첨부하는 절차는 App Store Connect에서 완료한다. RevenueCat Apple 앱에 동일한 상품을 등록하고 RevenueCat이 요구하는 App Store Connect 인앱 구입 키(.p8), Key ID·Issuer ID 및 필요한 App Store 서버 알림 연동을 구성한다. 비밀 키·인증서·프로비저닝 파일은 이 저장소나 `EXPO_PUBLIC_*`에 넣지 않는다.
 
 ## Xcode Cloud
 
