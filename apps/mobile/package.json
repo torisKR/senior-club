@@ -6,7 +6,7 @@
   "expo": {
     "autolinking": {
       "ios": {
-        "buildFromSource": ["ExpoModulesCore"]
+        "buildFromSource": ["ExpoModulesCore", "ExpoModulesWorklets"]
       }
     }
   },
