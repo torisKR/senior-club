@@ -17,13 +17,29 @@ cd "$repo_dir"
 npm exec --yes --package=pnpm@9.14.2 -- pnpm install --frozen-lockfile
 
 cd "$ios_dir"
-if ! command -v pod >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install cocoapods; fi
-if [[ -f Podfile.lock ]]; then
-  pod install --deployment
-else
-  echo "warning: The initial iOS Podfile.lock has not been checked in yet."
-  pod install
+# Xcode Cloud can upgrade its preinstalled CocoaPods independently of the
+# lockfile. Even unchanged pods can then have different spec checksums.
+pods_version="$(awk '/^COCOAPODS: / {print $2}' Podfile.lock)"
+if [[ ! "$pods_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo 'error: Podfile.lock must declare one exact CocoaPods version.' >&2
+  exit 1
 fi
+pod_cmd="$(command -v pod || true)"
+if [[ -z "$pod_cmd" || "$("$pod_cmd" --version)" != "$pods_version" ]]; then
+  if ! ruby -rrubygems -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.2"))'; then
+    export HOMEBREW_NO_AUTO_UPDATE=1
+    if ! brew list --versions ruby >/dev/null; then brew install ruby; fi
+    export PATH="$(brew --prefix ruby)/bin:$PATH"
+  fi
+  pods_gems="$(mktemp -d "${TMPDIR:-/tmp}/seniorclub-pods.XXXXXX")"
+  trap 'rm -rf -- "$pods_gems"' EXIT
+  export GEM_HOME="$pods_gems"
+  export GEM_PATH="$pods_gems"
+  gem install --no-document --clear-sources --source https://rubygems.org --version "$pods_version" cocoapods
+  pod_cmd="$pods_gems/bin/pod"
+fi
+test "$("$pod_cmd" --version)" = "$pods_version"
+"$pod_cmd" install --deployment
 
 # CocoaPods may write .xcode.env.local with an ephemeral node path.
 printf 'export NODE_BINARY=%q\n' "$(command -v node)" > .xcode.env.local
