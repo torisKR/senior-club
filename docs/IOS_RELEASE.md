@@ -24,6 +24,8 @@ App Store Connect에 비소모성 상품 초안 4종을 등록했다. 가격·�
 3. Cloud 워크플로 환경에도 위 8개 값을 넣는다. `ci_post_clone.sh`는 Node 24/26과 pnpm 9.14.2를 사용한다. CocoaPods는 `Podfile.lock`에 기록된 정확한 버전으로 `--deployment`를 실행한다. Cloud에 설치된 버전이 다르면 해당 버전의 gem을 별도 디렉터리에 설치한다. 빌드 번호는 선택적 `SENIOR_CLUB_IOS_BUILD_NUMBER`, Cloud의 `CI_BUILD_NUMBER`, 로컬 `app.json`의 iOS build number 순으로 정한다. 시작 조건은 `main` 변경으로 설정하고 이미 업로드한 빌드 번호와 중복되지 않는지 확인한다.
 4. 빌드 단계는 실제 Bundle ID와 AdMob App ID가 CLI 설정과 다르면 Archive를 중단한다. Cloud는 Archive의 plist 및 JS 번들도 점검한다. 먼저 TestFlight 내부 테스트로 검증한다. Archive 성공과 TestFlight 배포는 앱·IAP 심사 제출을 뜻하지 않는다.
 
+Expo SDK 58의 사전 빌드 `ExpoModulesCore` podspec에는 체크아웃 절대 경로가 들어가므로, iOS autolinking에서 이 모듈만 명시적으로 소스 빌드를 요청한다. 이 모듈에 의존하는 일부 Expo 모듈도 자동으로 소스 빌드되며 React Native의 사전 빌드 설정은 유지된다. Expo를 업데이트할 때는 새 `Podfile.lock`이 서로 다른 체크아웃 경로에서 `pod install --deployment`를 통과하는지 확인한다.
+
 Expo는 Debug에만 iOS 전용 Google 테스트 광고 설정과 로컬 전용 Bundle ID를 제공한다. Debug에서도 배너 요청은 광고 제거 상품의 비소유 및 UMP 허용을 확인한 뒤에만 한다. StoreKit 테스트 환경과 별도 SKU가 없으면 배너와 결제가 보이지 않는 것이 정상이다. 테스트 광고 단위와 개발용 Bundle ID는 Release에 들어갈 수 없다. Xcode Cloud가 사용하는 iOS 프로젝트는 추적 대상이므로 `expo prebuild --clean`으로 덮어쓰지 않는다. 새 Expo 버전에서 재생성이 필요하면 별도 생성물을 대조해 네이티브 변경, 공유 스킴 및 Cloud 훅을 유지한다. Android prebuild는 기존 방식이다.
 
 ## 광고, 구매, 개인정보 검증

@@ -3,6 +3,13 @@
   "packageManager": "pnpm@9.14.2",
   "main": "expo-router/entry",
   "version": "0.2.0",
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "buildFromSource": ["ExpoModulesCore"]
+      }
+    }
+  },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
     "@expo/ui": "~58.0.27",
