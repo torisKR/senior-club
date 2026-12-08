@@ -138,10 +138,23 @@ for (const [mapId, chunks] of manifest) {
 lines.push('};', '');
 
 function writeOrCheck(file, content) {
-  const existing = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  let existing;
+  try {
+    existing = fs.readFileSync(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   if (existing?.equals(content)) return;
   if (check) throw new Error(`바닥 합성을 다시 실행하세요: ${path.relative(ROOT, file)}`);
-  fs.writeFileSync(file, content);
+  // Publish the finished file in one rename and never write through a destination symlink.
+  const staging = fs.mkdtempSync(path.join(path.dirname(file), '.floor-bake-'));
+  try {
+    const staged = path.join(staging, 'asset');
+    fs.writeFileSync(staged, content, { flag: 'wx' });
+    fs.renameSync(staged, file);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 if (!check) fs.mkdirSync(output, { recursive: true });
