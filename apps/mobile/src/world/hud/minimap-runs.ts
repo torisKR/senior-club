@@ -1,3 +1,5 @@
+import type { TilePoint } from './walking-route';
+
 /** 글자 → 미니맵 색. 같은 색이 이어지면 한 덩어리로 그려 View 수를 줄입니다. */
 const COLORS: Record<string, string> = {
   '.': '#5E9C4E', B: '#8A5A2B', '=': '#D9B98A', d: '#E8D3A0', '~': '#3B7BB5', K: '#8A5A2B', S: '#A7ADB2',
@@ -18,4 +20,15 @@ export function rowRuns(row: string): { color: string; length: number }[] {
     else runs.push({ color, length: 1 });
   }
   return runs;
+}
+
+
+
+/** 이어진 직선 구간은 한 번만 그립니다. */
+export function routeCorners(route: readonly TilePoint[]): TilePoint[] {
+  return route.filter((point, index) => {
+    const before = route[index - 1];
+    const after = route[index + 1];
+    return !before || !after || point.x - before.x !== after.x - point.x || point.y - before.y !== after.y - point.y;
+  });
 }

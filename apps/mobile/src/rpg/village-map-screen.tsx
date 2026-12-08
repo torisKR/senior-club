@@ -17,16 +17,19 @@ import { useAppState } from '@/hooks/use-app-state';
 import { IdlePanel } from '@/world/panels/idle-panel';
 import { AlbumPanel, DexPanel } from '@/world/panels/dex-panel';
 import { JournalPanel } from '@/world/panels/journal-panel';
-import { timeOfDayTint } from '@/world/time-of-day';
+import { OutingPanel } from '@/world/panels/outing-panel';
 import { useSharedValue } from 'react-native-reanimated';
 
 import { BusSheet } from '@/world/hud/bus-sheet';
+import { canRecordLetterWalk, letterWalkingGoal, LETTER_WALK_ACTION } from '@/world/hud/letter-destination';
 import { Minimap } from '@/world/hud/minimap';
-import { walkingDirection, walkingRoute } from '@/world/hud/walking-route';
+import { walkingDestinations, type WalkingGoal } from '@/world/hud/walking-destinations';
+import { walkingDirection, walkingRoutesTo } from '@/world/hud/walking-route';
 import { getMap, MAP_IDS, regionName, type MapId } from '@/world/maps';
+import { boundaryNameAt } from '@/world/render/boundary-edges';
 import { VirtualJoystick } from '@/world/virtual-joystick';
 import { WorldView } from '@/world/world-view';
-import { useWorldActivities } from '@/world/world-activities';
+import { useWorldActivities, type WorldAction } from '@/world/world-activities';
 
 import { ExitConfirmDialog } from './exit-confirm-dialog';
 import { NPC_DISPLAY, PROMOTION_LINES, WALK_LINES } from './companion-lines';
@@ -40,6 +43,8 @@ import { isStoryActionAvailable, STORY_ACTIONS, storyStatus, storyTrialCompleted
 import { STORY_CONTINUATION_DIALOGUE } from './story-data';
 import { portraitFor } from './rpg-sprites';
 import { useRpg } from './rpg-store';
+import { letterRevision, normalizeSlowLetter, type LetterActivity, type LetterEvent } from './slow-letter';
+import { LETTER_ENVELOPE, SlowLetterPanel } from './slow-letter-panel';
 import { GameIcon } from '@/components/game/game-icon';
 import { TypewriterText } from '@/components/game/typewriter-text';
 
@@ -47,7 +52,7 @@ import { HudStats } from './hud-stats';
 import { askForReviewAt } from './review-prompt';
 import { hud } from './village-hud-styles';
 import { villageStyles as styles } from './village-styles';
-import { BGM_CLUB_LOUNGE } from '@/audio/bgm';
+import { AMBIENCE_REST_SHORE, AMBIENCE_REST_WIND, BGM_CLUB_LOUNGE } from '@/audio/bgm';
 
 const MASTER_BADGE = require('../../assets/game/rpg/pixel/ui/badge_master.png');
 const HUD_BAG = require('../../assets/game/rpg/pixel/hud/bag.png');
@@ -58,6 +63,13 @@ const NOTICE_MS = 4000;
 /** 아침 체조를 하는 마을 광장 (3 x 3) */
 const PLAZA = { minX: 26, maxX: 28, minY: 22, maxY: 24 };
 const HUD_MAP = require('../../assets/game/rpg/pixel/gameui/mapicon.png');
+const JOURNAL_TABS = [
+  { id: 'outing', label: '산책' },
+  { id: 'dex', label: '도감' },
+  { id: 'album', label: '앨범' },
+  { id: 'diary', label: '일지' },
+] as const;
+type JournalTab = (typeof JOURNAL_TABS)[number]['id'];
 
 function offlineDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
@@ -96,9 +108,17 @@ export function VillageMapScreen() {
     startCompanion,
     stopCompanion,
     claimDailyWalk,
+    retrySaveProtection,
+    updateSlowLetter,
   } = useRpg();
 
-  const [sheet, setSheet] = useState<'journal' | 'menu' | null>(null);
+  const [sheet, setSheet] = useState<'journal' | 'menu' | 'letter' | null>(null);
+  const letterFromJournal = useRef(false);
+  const [hideLetterInvite, setHideLetterInvite] = useState(false);
+  const letter = state.slowLetter ?? normalizeSlowLetter(null);
+  const letterWalkRevision = letterRevision(letter, 'walk');
+  const [journalTab, setJournalTab] = useState<JournalTab>('outing');
+  const journalScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // 근처에 왔다고 대화창이 저절로 뜨면 화면이 갑자기 바뀝니다. 말을 걸었을 때만 엽니다.
   const [openedNpcId, setOpenedNpcId] = useState<string | null>(null);
   const [companionDialogueOpen, setCompanionDialogueOpen] = useState(false);
@@ -109,7 +129,8 @@ export function VillageMapScreen() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionChoiceAt, setActionChoiceAt] = useState<string | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
-  const [jegiGuiding, setJegiGuiding] = useState(false);
+  const [guidance, setGuidance] = useState<WalkingGoal | null>(null);
+  const letterGuidance = useRef<WalkingGoal | null>(null);
   const [busOpen, setBusOpen] = useState(false);
   const [storyModalOpen, setStoryModalOpen] = useState(false);
   const [episodeId, setEpisodeId] = useState<string | null>(null);
@@ -150,6 +171,7 @@ export function VillageMapScreen() {
   const wideHud = fontScale >= 1.4 || largeTextEnabled;
   const compactLocation = viewportWidth < 360 && wideHud;
   const stackRoutine = viewportWidth < 360 || fontScale >= 1.3 || largeTextEnabled;
+  const wrapJournalTabs = viewportWidth < 380 || stackRoutine;
 
   const currentTile = useMemo(
     () => getVillageTile(state.playerPos.x, state.playerPos.y, state.mapId),
@@ -166,7 +188,8 @@ export function VillageMapScreen() {
     setCompanionDialogueOpen(false);
     setOpenedNpcId(null);
     activities.cancel();
-    const result = stepPlayer(dx, dy);
+    let blocker = '장애물';
+    const result = stepPlayer(dx, dy, (mapId, x, y) => { blocker = boundaryNameAt(getMap(mapId), x, y); });
     const direction = dx < 0 ? '왼쪽' : dx > 0 ? '오른쪽' : dy < 0 ? '위쪽' : '아래쪽';
     if (result === 'blocked') {
       const now = Date.now();
@@ -174,7 +197,7 @@ export function VillageMapScreen() {
         lastStepHapticAt.current = now;
         triggerHaptic('light');
       }
-      const notice = `${direction}은 갈 수 없어요. 다른 방향으로 돌아가 보세요.`;
+      const notice = `${direction}은 ${blocker} 때문에 지나갈 수 없어요.`;
       if (actionNotice === notice) AccessibilityInfo.announceForAccessibility(notice);
       setActionNotice(notice);
       return;
@@ -191,55 +214,91 @@ export function VillageMapScreen() {
   };
 
   // 조이스틱 방향은 UI 스레드가 매 프레임 읽습니다.
-  const joyX = useSharedValue(0);
-  const joyY = useSharedValue(0);
-  const joystickMoving = useRef(false);
+  const joystick = useSharedValue({ x: 0, y: 0 });
   const map = getMap(state.mapId);
-  const jegiEntrance = map.id === 'market' ? map.buildings.find((building) => building.facilityRoute === '/jegi')?.door : undefined;
-  const jegiRoute = useMemo(() => jegiGuiding && jegiEntrance
-    ? walkingRoute(map, state.playerPos, jegiEntrance)
-    : null, [jegiGuiding, jegiEntrance, map, state.playerPos]);
+  const busTarget = guidance && guidance.mapId !== map.id ? getMap(guidance.mapId) : null;
+  const busStop = busTarget ? map.buildings.find((building) => building.busStop) : undefined;
+  const destination = busTarget
+    ? walkingDestinations(map).find(({ id }) => id === busStop?.id) ?? null
+    : guidance?.destination ?? null;
+  const routeFrom = useMemo(() => destination ? walkingRoutesTo(map, destination.tiles) : null, [destination, map]);
+  const route = useMemo(() => routeFrom?.(state.playerPos) ?? null, [routeFrom, state.playerPos]);
+  const arrived = route?.length === 1;
+  const arrivalActionIds = arrived ? destination?.actionIds : undefined;
+  let guidanceText = route && destination ? walkingDirection(route, destination.name) : null;
+  if (arrived) {
+    if (busTarget) guidanceText = `${busTarget.name}행 버스를 타세요.`;
+    else if (arrivalActionIds?.length) guidanceText = '도착했어요.';
+    else guidanceText = `${guidanceText} 주위를 둘러보세요.`;
+  }
+  if (busTarget && route && route.length > 1) guidanceText = `버스 정류장까지 · ${walkingDirection(route)}`;
   const lastTurn = useRef('');
-  const nextDirection = jegiRoute?.[1] && `${jegiRoute[1].x - jegiRoute[0].x},${jegiRoute[1].y - jegiRoute[0].y}`;
-  useEffect(() => {
-    if (!nextDirection) { lastTurn.current = ''; return; }
-    if (!minimapOpen && lastTurn.current !== nextDirection && jegiRoute) {
-      lastTurn.current = nextDirection;
-      AccessibilityInfo.announceForAccessibility(walkingDirection(jegiRoute));
-    }
-  }, [jegiRoute, minimapOpen, nextDirection]);
-  useEffect(() => {
-    if (jegiGuiding && (!jegiEntrance || jegiRoute?.length === 1)) {
-      const frame = requestAnimationFrame(() => {
-        setJegiGuiding(false);
-        if (jegiEntrance) setActionNotice('제기차기 좌판 입구에 도착했어요.');
-      });
-      return () => cancelAnimationFrame(frame);
-    }
-  }, [jegiGuiding, jegiEntrance, jegiRoute]);
+  const nextDirection = destination && route?.[1] &&
+    `${map.id}:${destination.id}:${route[1].x - route[0].x},${route[1].y - route[0].y}`;
+  const finishGuidance = route?.length === 0 || (arrived && !busTarget && !arrivalActionIds?.length);
 
-  const handleVector = (x: number, y: number) => {
-    const moving = x !== 0 || y !== 0;
-    if (moving && !joystickMoving.current) {
-      setActionChoiceAt(null);
-      setCompanionDialogueOpen(false);
-      setOpenedNpcId(null);
-      activities.cancel();
+  const startGuidance = (goal: WalkingGoal) => {
+    letterGuidance.current = null;
+    setSheet(null);
+    setMinimapOpen(false);
+    if (goal.mapId !== map.id && !map.buildings.some((building) => building.busStop)) {
+      setActionNotice('이곳에서는 다른 마을로 가는 버스를 탈 수 없어요.');
+      return;
     }
-    joystickMoving.current = moving;
-    joyX.set(x);
-    joyY.set(y);
+    lastTurn.current = '';
+    setActionNotice(activities.overlay ? '지금 활동을 닫으면 길 안내가 이어져요.' : null);
+    setGuidance(goal);
   };
-  const handleTileChange = useCallback((x: number, y: number, sourceMapId: MapId) => {
-    if (walkTo(x, y, sourceMapId)) advanceOnboarding('moved');
+  const guideLetter = (activity: LetterActivity | 'home') => {
+    const goal = letterWalkingGoal(activity, map.id);
+    if (!goal) {
+      setSheet(null);
+      setActionNotice('여기서 가는 길을 찾지 못했어요. 다른 활동도 고를 수 있어요.');
+      return;
+    }
+    startGuidance(goal);
+    letterGuidance.current = goal;
+    if (guidance && (guidance.mapId !== goal.mapId || guidance.destination.id !== goal.destination.id)) {
+      setActionNotice('편지의 길 안내로 바꿨어요.');
+    }
+  };
+  const openLetter = (fromJournal: boolean) => {
+    letterFromJournal.current = fromJournal;
+    setHideLetterInvite(true);
+    if (letter.phase === 'invited' && !letter.dismissed && saveProtection === 'ready') {
+      updateSlowLetter({ kind: 'dismiss' });
+    }
+    setSheet('letter');
+  };
+  const closeSheet = () => setSheet(sheet === 'letter' && letterFromJournal.current ? 'journal' : null);
+  const updateLetterFromSheet = (event: LetterEvent) => {
+    const saved = updateSlowLetter(event);
+    if (saved && event.kind === 'choose' && letterGuidance.current) {
+      const previous = letterGuidance.current;
+      setGuidance((current) => current === previous ? null : current);
+      letterGuidance.current = null;
+    }
+    return saved;
+  };
+
+  const cancelActivity = activities.cancel;
+  const handleMovementStart = useCallback(() => {
+    setActionChoiceAt(null);
+    setCompanionDialogueOpen(false);
+    setOpenedNpcId(null);
+    cancelActivity();
+  }, [cancelActivity, setActionChoiceAt, setCompanionDialogueOpen, setOpenedNpcId]);
+  const handleTileChange = useCallback((x: number, y: number, sourceMapId: MapId, sourceRevision: number) => {
+    if (walkTo(x, y, sourceMapId, sourceRevision)) advanceOnboarding('moved');
   }, [advanceOnboarding, walkTo]);
-  const handleMovementEnd = useCallback((x: number, y: number, sourceMapId: MapId) => {
-    if (walkTo(x, y, sourceMapId)) savePosition();
+  const handleMovementEnd = useCallback((x: number, y: number, sourceMapId: MapId, sourceRevision: number) => {
+    if (walkTo(x, y, sourceMapId, sourceRevision)) savePosition();
   }, [savePosition, walkTo]);
   const handleTravel = (to: typeof state.mapId) => {
     setBusOpen(false);
     setOpenedNpcId(null);
     if (travelTo(to)) {
+      setGuidance((goal) => goal?.mapId === map.id ? null : goal);
       setCompanionDialogueOpen(false);
       setActionNotice(`${getMap(to).name}에 도착했어요.`);
     } else {
@@ -303,6 +362,10 @@ export function VillageMapScreen() {
   const dialogueNpc = companionDialogueNpc ?? (nearbyNpc && nearbyNpc.id === openedNpcId ? nearbyNpc : null);
   useEffect(() => {
     backActionRef.current = () => {
+      if (activities.watchingScenery) {
+        activities.showRestPanel();
+        return true;
+      }
       if (activities.overlay) {
         activities.cancel();
         return true;
@@ -323,56 +386,149 @@ export function VillageMapScreen() {
   const onPlaza = state.mapId === 'field' && state.playerPos.x >= PLAZA.minX && state.playerPos.x <= PLAZA.maxX
     && state.playerPos.y >= PLAZA.minY && state.playerPos.y <= PLAZA.maxY;
   // 겹치는 장소에서는 입장·대화·생활 활동을 모두 고를 수 있습니다.
-  const placeAction: { label: string; run: () => void } | null = doorHere?.busStop
-    ? { label: '버스 타기', run: () => setBusOpen(true) }
+  const placeAction: WorldAction | null = doorHere?.busStop
+    ? { id: doorHere.id, label: '버스 타기', run: () => setBusOpen(true) }
     : doorHere?.facilityRoute
-    ? { label: `${doorHere.name}\n들어가기`, run: () => enterPlace(doorHere.facilityRoute!) }
+    ? { id: doorHere.id, label: `${doorHere.name}\n들어가기`, run: () => enterPlace(doorHere.facilityRoute!) }
     : null;
   const talkAction = nearbyNpc && !dialogueNpc
-    ? { label: `${nearbyNpc.name}에게 말 걸기`, run: () => setOpenedNpcId(nearbyNpc.id) }
+    ? { id: `talk-${nearbyNpc.id}`, label: `${nearbyNpc.name}에게 말 걸기`, run: () => setOpenedNpcId(nearbyNpc.id) }
     : null;
-  const availableActions = activities.overlay ? [] : [
+  const letterWalkAction: WorldAction | null = letterWalkRevision !== null
+    && saveProtection === 'ready' && canRecordLetterWalk(state.mapId, state.playerPos) ? {
+      id: LETTER_WALK_ACTION,
+      label: '쉼터에서 발걸음 멈추기',
+      run: () => {
+        const saved = updateSlowLetter({ kind: 'activity', revision: letterWalkRevision, outcome: { activity: 'walk' } });
+        setActionNotice(saved ? '김 이장의 답장이 왔어요. 가방에서 읽을 수 있어요.' : '산책을 기록하지 못했어요. 제자리에서 다시 시도해 주세요.');
+      },
+    } : null;
+  const availableActions: WorldAction[] = activities.overlay ? [] : [
     ...(placeAction ? [placeAction] : []),
     ...(talkAction ? [talkAction] : []),
     ...activities.actions,
-    ...(onPlaza && !state.stats.dailyMorningGymDone ? [{ label: '아침 체조', run: handleMorningGym }] : []),
+    ...(letterWalkAction ? [letterWalkAction] : []),
+    ...(onPlaza && !state.stats.dailyMorningGymDone ? [{ id: 'morning-gym', label: '아침 체조', run: handleMorningGym }] : []),
   ];
-  const worldAction = availableActions.length > 1
-    ? { label: '활동 선택', run: () => setActionChoiceAt(actionLocation) }
-    : availableActions[0] ?? null;
+  const guidedActions = arrivalActionIds ? availableActions.filter(({ id }) => arrivalActionIds.includes(id)) : [];
+  const directAction = guidedActions.length === 1 ? guidedActions[0] : null;
+  const worldAction = directAction ?? (availableActions.length === 1 ? availableActions[0] : null);
+  const canChoose = availableActions.length > 1;
+  const choices = directAction ? availableActions.filter((action) => action !== directAction) : guidedActions.length > 1
+    ? [...guidedActions, ...availableActions.filter((action) => !guidedActions.includes(action))]
+    : availableActions;
+  const chooseAction = () => setActionChoiceAt(actionLocation);
+  const runWorldAction = (action: WorldAction) => {
+    setActionChoiceAt(null);
+    if (arrivalActionIds?.includes(action.id) && !busTarget) setGuidance(null);
+    action.run();
+  };
   const modalOpen = prologueOpen || sheet !== null || minimapOpen || busOpen || storyModalOpen || Boolean(activeEpisode) ||
-    (actionChoiceOpen && availableActions.length > 1) || backExit.confirming ||
+    (actionChoiceOpen && canChoose) || backExit.confirming ||
     (saveProtection === 'ready' && (Boolean(pendingOfflineReward) || state.storyLegacyChoice === 'pending'));
 
   const panelOpen = Boolean(activities.overlay || dialogueNpc);
-  const localTime = new Date(activities.nowMs);
+  const previousLetterPhase = useRef(letter.phase);
+  useEffect(() => {
+    const previous = previousLetterPhase.current;
+    previousLetterPhase.current = letter.phase;
+    if (previous !== 'chosen' || letter.phase !== 'reply') return;
+    const frame = requestAnimationFrame(() => setActionNotice('김 이장의 답장이 왔어요. 가방에서 읽을 수 있어요.'));
+    return () => cancelAnimationFrame(frame);
+  }, [letter.phase]);
+  const showLetterInvite = Boolean(state.slowLetter) && letter.phase === 'invited' && !letter.dismissed && !hideLetterInvite
+    && saveProtection === 'ready' && state.onboarding.step === 'done'
+    && activities.active && !modalOpen && !panelOpen && !guidance && !actionNotice;
+  const watchingScenery = activities.watchingScenery;
+  const shoreAmbience = activities.fishingWater === 'sea' || (activities.resting && map.id === 'seaside');
+  const activityAmbience = activities.resting || shoreAmbience;
+  const announcementKey = arrived && arrivalActionIds?.length && destination
+    ? `${map.id}:${destination.id}:arrived`
+    : nextDirection;
+  const announcement = arrived && arrivalActionIds?.length && destination && !busTarget
+    ? `${destination.name}에 도착했어요.${directAction ? ` ${directAction.label.replace(/\s+/g, ' ')} 버튼을 눌러 보세요.` : ''}`
+    : guidanceText;
+  useEffect(() => {
+    if (modalOpen || panelOpen || !finishGuidance || !guidanceText) return;
+    const frame = requestAnimationFrame(() => {
+      setGuidance(null);
+      setActionNotice(guidanceText);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modalOpen, panelOpen, finishGuidance, guidanceText]);
+  useEffect(() => {
+    if (!announcementKey) { lastTurn.current = ''; return; }
+    if (!modalOpen && !panelOpen && lastTurn.current !== announcementKey && announcement) {
+      lastTurn.current = announcementKey;
+      AccessibilityInfo.announceForAccessibility(announcement);
+    }
+  }, [modalOpen, panelOpen, announcementKey, announcement]);
+  const { vitality, maxVitality, acorns } = state.stats;
+  const rankLabel = rankProgress.current.label;
+  // 타일 이동이 상태 숫자나 메뉴 버튼까지 다시 그리게 하지 않습니다.
+  const topHud = useMemo(() => (
+    <View pointerEvents="box-none" style={[hud.top, { paddingTop: insets.top + Spacing.sm }]}>
+      <View style={hud.statusCard} onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)} accessible
+        accessibilityLabel={`${rankLabel}, 활력 ${vitality}, 도토리 ${acorns}개, 마음 온도 ${heartWarmth}도`}>
+        <View style={hud.statusHeader}>
+          <Image source={MASTER_BADGE} style={hud.badge} contentFit="contain" />
+          <AppText variant="caption" style={hud.rankText}>{rankLabel}</AppText>
+        </View>
+        <View style={hud.barTrack}>
+          <View style={[hud.barFill, { width: `${Math.round((vitality / maxVitality) * 100)}%` }]} />
+        </View>
+        <HudStats vitality={vitality} acorns={acorns} warmth={heartWarmth} />
+      </View>
+      <View style={hud.buttonColumn}>
+        <HudButton wide={wideHud} testID="hud-journal" icon={HUD_BAG} label="가방" onPress={() => setSheet('journal')} />
+        <HudButton wide={wideHud} testID="btn-open-story-cutscene" icon={HUD_STORY} label="이야기" onPress={() => setStoryModalOpen(true)} />
+        <HudButton wide={wideHud} testID="hud-menu" icon={HUD_MENU} label="메뉴" onPress={() => setSheet('menu')} />
+        <HudButton wide={wideHud} testID="hud-map" icon={HUD_MAP} label="지도" onPress={() => setMinimapOpen(true)} />
+      </View>
+    </View>
+  ), [acorns, heartWarmth, insets.top, maxVitality, rankLabel, vitality, wideHud]);
   const noticeToast = (
     <View pointerEvents="none" style={hud.noticeToast}>
       <AppText accessibilityLiveRegion="polite" variant="bodyStrong" style={hud.noticeText}>{actionNotice}</AppText>
     </View>
   );
+  const selectJournalTab = (tab: JournalTab) => {
+    journalScroll.current?.scrollTo({ y: 0, animated: false });
+    setJournalTab(tab);
+  };
 
   return (
     <View testID="village-map-screen" style={hud.worldRoot}>
       {/* 화면 전체가 마을입니다 — 카메라가 주인공을 따라갑니다. */}
       <View style={StyleSheet.absoluteFill}>
-        <WorldView map={map} joyX={joyX} joyY={joyY} onTileChange={handleTileChange} onMovementEnd={handleMovementEnd} pose={activities.pose} celebration={activities.celebration} celebrationProp={activities.celebrationProp} onCelebrationDone={activities.finishCelebration} nowMs={activities.nowMs} paused={modalOpen} focusY={panelOpen ? 0.27 : 0.5} />
+        <WorldView map={map} joystick={joystick} onMovementStart={handleMovementStart} onTileChange={handleTileChange}
+          onMovementEnd={handleMovementEnd} pose={activities.pose} celebration={activities.celebration}
+          celebrationProp={activities.celebrationProp} onCelebrationDone={activities.finishCelebration}
+          nowMs={activities.nowMs} paused={modalOpen} sceneryOnly={watchingScenery}
+          focusY={panelOpen && !watchingScenery ? 0.27 : 0.5} route={route} />
       </View>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: timeOfDayTint(localTime.getHours() + localTime.getMinutes() / 60) }]} />
       {/* 떠다니는 조이스틱: 마을 빈 곳 어디든 누른 자리에서 시작합니다 (HUD·대화창은 이 층 위). */}
-      <VirtualJoystick
-        onVector={handleVector}
-        onRelease={savePosition}
-        onStep={handleStep}
-        disabled={modalOpen || !activities.active || activities.playing}
-        reduceMotion={reduceMotion}
-        restLeft={Spacing.md}
-        restBottom={insets.bottom + Spacing.md}
-      />
-      {healFxKey > 0 ? (
+      {!watchingScenery && (
+        <VirtualJoystick
+          key={map.id}
+          vector={joystick}
+          onStep={handleStep}
+          disabled={modalOpen || !activities.active || activities.playing}
+          reduceMotion={reduceMotion}
+          restLeft={Spacing.md}
+          restBottom={insets.bottom + Spacing.md}
+        />
+      )}
+      {healFxKey > 0 && !watchingScenery ? (
         <PixelFx key={healFxKey} name="heal" scale={1.6} onDone={() => setHealFxKey(0)} style={styles.healFxLayer} />
       ) : null}
-      <FocusedBackgroundAudio source={BGM_CLUB_LOUNGE} enabled={arcadeState.soundEnabled} />
+      <FocusedBackgroundAudio source={BGM_CLUB_LOUNGE} enabled={arcadeState.soundEnabled && !activityAmbience} />
+      {activityAmbience && arcadeState.soundEnabled ? (
+        <FocusedBackgroundAudio
+          source={shoreAmbience ? AMBIENCE_REST_SHORE : AMBIENCE_REST_WIND}
+          enabled={activities.active}
+        />
+      ) : null}
 
       {/* 안드로이드 하드웨어 뒤로가기 종료 확인 */}
       <ExitConfirmDialog
@@ -382,13 +538,13 @@ export function VillageMapScreen() {
         reduceMotion={reduceMotion}
       />
 
-      <Modal visible={actionChoiceOpen && availableActions.length > 1} transparent animationType={fadeTransition} onRequestClose={() => setActionChoiceAt(null)}>
+      <Modal visible={actionChoiceOpen && canChoose} transparent animationType={fadeTransition} onRequestClose={() => setActionChoiceAt(null)}>
         <View style={[styles.modalBackdrop, { paddingTop: insets.top + Spacing.md, paddingBottom: insets.bottom + Spacing.md }]}>
           <ScrollView style={hud.choiceScroll} contentContainerStyle={hud.choiceContent}>
             <AppText variant="sectionTitle" style={hud.choiceTitle}>무엇을 할까요?</AppText>
-            {availableActions.map((item, index) => (
-              <SeniorButton key={`${item.label}-${index}`} testID={`world-choice-${index}`} label={item.label} variant="primary"
-                onPress={() => { setActionChoiceAt(null); item.run(); }} />
+            {choices.map((item, index) => (
+              <SeniorButton key={item.id} testID={`world-choice-${index}`} label={item.label} variant="primary"
+                onPress={() => runWorldAction(item)} />
             ))}
             <SeniorButton testID="world-choice-close" label="닫기" variant="secondary" onPress={() => setActionChoiceAt(null)} />
           </ScrollView>
@@ -586,7 +742,7 @@ export function VillageMapScreen() {
 
 
       {/* 승급 축하 금빛 폭죽 연출 — pixelfx `ui/confetti` 시트를 3.5초 재생 */}
-      {promotionFx ? (
+      {promotionFx && !watchingScenery ? (
         <View
           pointerEvents="none"
           style={[styles.promotionFxLayer, { height: Math.max(320, viewportHeight * 0.6) }]}>
@@ -604,48 +760,32 @@ export function VillageMapScreen() {
         </View>
       ) : null}
 
-      {/* ── 상단 HUD: 상태 패널 + 원형 버튼 ── */}
-      <View pointerEvents="box-none" style={[hud.top, { paddingTop: insets.top + Spacing.sm }]}>
-        <View style={hud.statusCard} onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)} accessible accessibilityLabel={`${rankProgress.current.label}, 활력 ${state.stats.vitality}, 도토리 ${state.stats.acorns}개, 마음 온도 ${heartWarmth}도`}>
-          <View style={hud.statusHeader}>
-            <Image source={MASTER_BADGE} style={hud.badge} contentFit="contain" />
-            <AppText variant="caption" style={hud.rankText}>{rankProgress.current.label}</AppText>
-          </View>
-          <View style={hud.barTrack}>
-            <View style={[hud.barFill, { width: `${Math.round((state.stats.vitality / state.stats.maxVitality) * 100)}%` }]} />
-          </View>
-          <HudStats vitality={state.stats.vitality} acorns={state.stats.acorns} warmth={heartWarmth} />
-        </View>
-        <View style={hud.buttonColumn}>
-          <HudButton wide={wideHud} testID="hud-journal" icon={HUD_BAG} label="가방" onPress={() => setSheet('journal')} />
-          <HudButton wide={wideHud} testID="btn-open-story-cutscene" icon={HUD_STORY} label="이야기" onPress={() => setStoryModalOpen(true)} />
-          <HudButton wide={wideHud} testID="hud-menu" icon={HUD_MENU} label="메뉴" onPress={() => setSheet('menu')} />
-          <HudButton wide={wideHud} testID="hud-map" icon={HUD_MAP} label="지도" onPress={() => setMinimapOpen(true)} />
-        </View>
-      </View>
+      {watchingScenery ? null : topHud}
 
       {/* 현재 위치 · 안내 토스트 · 동행 표시 */}
-      <View pointerEvents="none" style={[hud.toastStack, { top: hudDetailTop, right: wideHud ? 112 : 96 }]}>
-        <View style={hud.locationPill}>
-          <AppText variant="caption" style={hud.locationText}>
-            {regionName(state.mapId, state.playerPos.x, state.playerPos.y)}{compactLocation ? '' : ` · ${currentTile.name ?? '길'}`}
-          </AppText>
+      {!watchingScenery && (
+        <View pointerEvents="none" style={[hud.toastStack, { top: hudDetailTop, right: wideHud ? 112 : 96 }]}>
+          <View style={hud.locationPill}>
+            <AppText variant="caption" style={hud.locationText}>
+              {regionName(state.mapId, state.playerPos.x, state.playerPos.y)}{compactLocation ? '' : ` · ${currentTile.name ?? '길'}`}
+            </AppText>
+          </View>
+          {guidance && guidanceText && !panelOpen ? (
+            <View style={hud.locationPill}>
+              <AppText variant="caption" style={hud.locationText}>{guidance.destination.name} · {guidanceText}</AppText>
+            </View>
+          ) : null}
+          {companionId ? (
+            <View style={hud.locationPill}>
+              <AppText variant="caption" style={hud.locationText}>{NPC_DISPLAY[companionId].name}와 산책 중</AppText>
+            </View>
+          ) : null}
+          {actionNotice && !panelOpen ? noticeToast : null}
         </View>
-        {jegiRoute ? (
-          <View style={hud.locationPill}>
-            <AppText variant="caption" style={hud.locationText}>제기차기 좌판 · {walkingDirection(jegiRoute)}</AppText>
-          </View>
-        ) : null}
-        {companionId ? (
-          <View style={hud.locationPill}>
-            <AppText variant="caption" style={hud.locationText}>{NPC_DISPLAY[companionId].name}와 산책 중</AppText>
-          </View>
-        ) : null}
-        {actionNotice && !panelOpen ? noticeToast : null}
-      </View>
+      )}
 
       {/* 최초 1회 프롤로그 + 3단계 튜토리얼 배너 (상단 HUD 아래에 띄웁니다) */}
-      {saveProtection === 'ready' && state.storyLegacyChoice !== 'pending' ? (
+      {!watchingScenery && saveProtection === 'ready' && state.storyLegacyChoice !== 'pending' ? (
         <View pointerEvents="box-none" style={[hud.tutorialSlot, { top: hudDetailTop }]}>
           <OnboardingOverlay reduceMotion={reduceMotion} />
         </View>
@@ -654,7 +794,17 @@ export function VillageMapScreen() {
       {/* ── 하단: RPG 대화창 + 조이스틱 + 행동 버튼 ── */}
       <View pointerEvents="box-none" style={[hud.bottom, { paddingBottom: insets.bottom + Spacing.md }]}>
         {/* 창이 열려 있으면 안내는 창 바로 위에 — 위로 올린 주인공을 가리지 않게 */}
-        {actionNotice && panelOpen ? noticeToast : null}
+        {actionNotice && panelOpen && !watchingScenery ? noticeToast : null}
+        {showLetterInvite ? (
+          <View testID="slow-letter-invite" style={[hud.quickSettings, { width: '100%', maxWidth: 360, alignSelf: 'center' }]}>
+            <AppText variant="bodyStrong" style={hud.settingsTitle}>김 이장이 편지를 두고 갔어요.</AppText>
+            <SeniorButton testID="slow-letter-open" label="편지 읽기" variant="primary" onPress={() => openLetter(false)} />
+            <SeniorButton testID="slow-letter-later" label="나중에" variant="secondary" onPress={() => {
+              setHideLetterInvite(true);
+              if (!updateSlowLetter({ kind: 'dismiss' })) setActionNotice('편지는 나들이 가방에서 다시 읽을 수 있어요.');
+            }} />
+          </View>
+        ) : null}
         {activities.overlay}
         {dialogueNpc && !activities.overlay ? (
           <View style={[styles.dialogueCard, hud.dialogue, { maxHeight: viewportHeight * 0.42 }]}>
@@ -738,36 +888,55 @@ export function VillageMapScreen() {
             </ScrollView>
           </View>
         ) : null}
-        <View pointerEvents="box-none" style={hud.controlsRow}>
-          <Pressable
-            testID="btn-world-action"
-            accessibilityRole="button"
-            accessibilityLabel={availableActions.length > 1
-              ? `활동 ${availableActions.length}가지 선택: ${availableActions.map((item) => item.label.replace(/\s+/g, ' ')).join(', ')}`
-              : worldAction ? worldAction.label.replace(/\s+/g, ' ') : '주변에 할 일이 없습니다'}
-            disabled={!worldAction}
-            onPress={worldAction?.run}
-            style={({ pressed }) => [hud.actionBtn, !worldAction && hud.actionBtnIdle, pressed && hud.actionBtnPressed]}>
-            <AppText variant="bodyStrong" style={hud.actionText}>{worldAction?.label ?? '둘러보기'}</AppText>
-          </Pressable>
-        </View>
+        {!watchingScenery && (
+          <View pointerEvents="box-none" style={hud.controlsRow}>
+            {directAction && canChoose ? (
+              <SeniorButton testID="btn-world-action-more" label="다른 활동" variant="secondary"
+                fullWidth={false} onPress={chooseAction} />
+            ) : null}
+            <Pressable
+              testID="btn-world-action"
+              accessibilityRole="button"
+              accessibilityLabel={worldAction ? worldAction.label.replace(/\s+/g, ' ') : canChoose
+                ? `활동 ${availableActions.length}가지 선택: ${choices.map((item) => item.label.replace(/\s+/g, ' ')).join(', ')}`
+                : '주변에 할 일이 없습니다'}
+              disabled={!worldAction && !canChoose}
+              onPress={worldAction ? () => runWorldAction(worldAction) : canChoose ? chooseAction : undefined}
+              style={({ pressed }) => [hud.actionBtn, !worldAction && !canChoose && hud.actionBtnIdle, pressed && hud.actionBtnPressed]}>
+              <AppText variant="bodyStrong" style={hud.actionText}>{worldAction?.label ?? (canChoose ? '활동 선택' : '둘러보기')}</AppText>
+            </Pressable>
+          </View>
+        )}
       </View>
 
       <Minimap map={map} player={state.playerPos} visible={minimapOpen} companionId={companionId} reduceMotion={reduceMotion}
-        jegiRoute={jegiRoute} onToggleJegiRoute={() => setJegiGuiding((active) => !active)} onClose={() => setMinimapOpen(false)} />
-      <BusSheet from={state.mapId} visible={busOpen} reduceMotion={reduceMotion} hasCompanion={Boolean(companionId)} onClose={() => setBusOpen(false)} onTravel={handleTravel} />
+        route={route} guidance={guidance && guidanceText ? { name: guidance.destination.name, text: guidanceText } : null}
+        onStartGuidance={(target) => startGuidance({ mapId: map.id, destination: target })} onStopGuidance={() => setGuidance(null)}
+        onClose={() => setMinimapOpen(false)} />
+      <BusSheet from={state.mapId} visible={busOpen} reduceMotion={reduceMotion} hasCompanion={Boolean(companionId)}
+        guidedDestination={busTarget?.id} onClose={() => setBusOpen(false)} onTravel={handleTravel} />
 
       {/* 가방·메뉴 바텀시트 */}
-      <Modal visible={sheet !== null} transparent animationType={slideTransition} onRequestClose={() => setSheet(null)}>
+      <Modal visible={sheet !== null} transparent animationType={slideTransition} onRequestClose={closeSheet}>
         <View style={hud.sheetBackdrop}>
-          <View style={[hud.sheet, { maxHeight: viewportHeight * 0.86, paddingBottom: insets.bottom + Spacing.md }]}>
+          <View accessibilityViewIsModal style={[hud.sheet, { maxHeight: viewportHeight * 0.86, paddingBottom: insets.bottom + Spacing.md }]}>
             <View style={hud.sheetHeader}>
-              <AppText variant="sectionTitle" style={{ color: '#182620' }}>{sheet === 'menu' ? '마을 메뉴' : '나들이 가방 · 일지'}</AppText>
-              <Pressable testID="btn-close-sheet" accessibilityRole="button" accessibilityLabel="닫기" onPress={() => setSheet(null)} style={hud.sheetClose}>
+              <AppText variant="sectionTitle" accessibilityRole="header" style={{ color: '#182620', flexShrink: 1 }}>{sheet === 'menu' ? '마을 메뉴' : sheet === 'letter' ? '청솔마을의 느린 편지' : '나들이 가방'}</AppText>
+              <Pressable testID="btn-close-sheet" accessibilityRole="button" accessibilityLabel="닫기" onPress={closeSheet} style={hud.sheetClose}>
                 <AppText variant="bodyStrong" style={{ color: '#182620' }}>닫기</AppText>
               </Pressable>
             </View>
-            <ScrollView contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.lg }}>
+            {sheet === 'journal' ? (
+              <View accessibilityRole="tablist" style={[hud.journalTabs, wrapJournalTabs && hud.journalTabsWrapped]}>
+                {JOURNAL_TABS.map(({ id, label }) => (
+                  <SeniorButton key={id} testID={`journal-tab-${id}`} label={label} fullWidth={false}
+                    style={wrapJournalTabs ? hud.journalTabWrapped : hud.journalTab}
+                    accessibilityRole="tab" accessibilityState={{ selected: journalTab === id }}
+                    variant={journalTab === id ? 'primary' : 'secondary'} onPress={() => selectJournalTab(id)} />
+                ))}
+              </View>
+            ) : null}
+            <ScrollView key={sheet} ref={sheet === 'journal' ? journalScroll : undefined} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.lg }}>
               {sheet === 'menu' ? (
                 <>
                   <SeniorButton testID="btn-open-master-hall" label="명인전당 가기 ▶" variant="accent" onPress={() => { setSheet(null); router.push('/me' as Href); }} />
@@ -800,21 +969,33 @@ export function VillageMapScreen() {
                 </>
               ) : sheet === 'journal' ? (
                 <>
-                  <View style={[styles.morningRoutineCard, stackRoutine && { flexDirection: 'column' }]}>
-                    <View style={stackRoutine ? undefined : { flex: 1 }}>
-                      <SeniorButton testID="btn-morning-gym" label={state.stats.dailyMorningGymDone ? '체조 완료 ✔' : '아침 체조하기'}
-                        variant={state.stats.dailyMorningGymDone ? 'secondary' : 'primary'} onPress={() => { setSheet(null); handleMorningGym(); }} />
-                    </View>
-                    <View style={stackRoutine ? undefined : { flex: 1 }}>
-                      <SeniorButton testID="btn-take-meds" label={state.stats.dailyMedicationTaken ? '약 복용 완료 ✔' : '혈압약 복용하기'}
-                        variant={state.stats.dailyMedicationTaken ? 'secondary' : 'accent'} onPress={() => { setSheet(null); handleTakeMedication(); }} />
-                    </View>
-                  </View>
-                  <DexPanel />
-                  <AlbumPanel />
-                  <JournalPanel onNotice={setActionNotice} nowMs={activities.nowMs} />
+                  {journalTab === 'outing' ? (
+                    <>
+                      <SeniorButton testID="slow-letter-journal" label={letter.phase === 'reply' ? '느린 편지 · 답장 읽기'
+                        : letter.phase === 'complete' ? '느린 편지 · 다시 읽기' : '청솔마을의 느린 편지'} variant="secondary"
+                        leftAccessory={<Image source={LETTER_ENVELOPE} style={{ width: 32, height: 32 }} accessible={false} />}
+                        onPress={() => openLetter(true)} />
+                      <View style={[styles.morningRoutineCard, stackRoutine && { flexDirection: 'column' }]}>
+                        <View style={stackRoutine ? undefined : { flex: 1 }}>
+                          <SeniorButton testID="btn-morning-gym" label={state.stats.dailyMorningGymDone ? '체조 완료 ✔' : '아침 체조하기'}
+                            variant={state.stats.dailyMorningGymDone ? 'secondary' : 'primary'} onPress={() => { setSheet(null); handleMorningGym(); }} />
+                        </View>
+                        <View style={stackRoutine ? undefined : { flex: 1 }}>
+                          <SeniorButton testID="btn-take-meds" label={state.stats.dailyMedicationTaken ? '약 복용 완료 ✔' : '혈압약 복용하기'}
+                            variant={state.stats.dailyMedicationTaken ? 'secondary' : 'accent'} onPress={() => { setSheet(null); handleTakeMedication(); }} />
+                        </View>
+                      </View>
+                      <OutingPanel nowMs={activities.nowMs} onGuide={startGuidance} />
+                    </>
+                  ) : null}
+                  {journalTab === 'dex' ? <DexPanel nowMs={activities.nowMs} onGuide={startGuidance} /> : null}
+                  {journalTab === 'album' ? <AlbumPanel onGuide={startGuidance} /> : null}
+                  {journalTab === 'diary' ? <JournalPanel onNotice={setActionNotice} /> : null}
                   <HomeBannerAd />
                 </>
+              ) : sheet === 'letter' ? (
+                <SlowLetterPanel letter={letter} onUpdate={updateLetterFromSheet} onGuide={guideLetter}
+                  onRetry={retrySaveProtection} saveReady={saveProtection === 'ready'} />
               ) : null}
             </ScrollView>
           </View>

@@ -31,6 +31,7 @@ const PALETTE = {
   warm: ['#4A2C1A', '#C2410C', '#E07A2F', '#F0BF4F', '#FCF9F2', '#FFFFFF'],
   autumn: ['#4A2C1A', '#9C4A1E', '#C2410C', '#D8873A', '#F0BF4F', '#FCF9F2'],
   bloom: ['#4A2C1A', '#0E5142', '#356347', '#7FB3A8', '#D8873A', '#F0BF4F', '#FCF9F2'],
+  letter: ['#422e22', '#70543c', '#8c6743', '#a77d52', '#c69a65', '#dabe87', '#ecd5a2', '#fff1cf'],
 };
 
 /**
@@ -44,6 +45,7 @@ const EFFECTS = [
   { name: 'impact', id: 'impacts/crit-hit', fps: 14, seed: 3311, palette: 'warm', cropBottom: 14 },
   { name: 'match', id: 'impacts/hit-spark', fps: 14, seed: 4409, palette: 'celadon', cropBottom: 10 },
   { name: 'heal', id: 'nature/healing-bloom', fps: 12, seed: 5501, palette: 'bloom', cropBottom: 12 },
+  { name: 'letter', id: 'pickups/collect-burst', fps: 12, seed: 1927, palette: 'letter', cropBottom: 12, light: 0.25 },
 ];
 
 const PIXELFX = path.join(HERE, 'node_modules/pixelfx/tools/render.mjs');
@@ -51,7 +53,7 @@ const PIXELFX = path.join(HERE, 'node_modules/pixelfx/tools/render.mjs');
 function runRender(effect) {
   const outDir = path.join(TMP, effect.name);
   fs.rmSync(outDir, { recursive: true, force: true });
-  const opts = JSON.stringify({ palette: PALETTE[effect.palette] });
+  const opts = JSON.stringify({ palette: PALETTE[effect.palette], light: effect.light });
   const args = [
     PIXELFX,
     effect.id,

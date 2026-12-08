@@ -3,9 +3,12 @@ import type { TileVariant, VillageTile } from '@/rpg/rpg-types';
 import type { MapDef } from '../maps/map-types';
 import { isDoorTile, LEGEND, mapHeight, mapWidth, tileAt } from '../maps/tiles';
 
+/** 타일 한 칸의 화면 크기 (dp) */
+export const TILE_DP = 48;
+
 /** TILE_SPRITES 의 키 */
 export type TileSpriteKey =
-  | 'grass' | 'path' | 'water' | 'fence' | 'pine' | 'cherry' | 'lantern' | 'flower'
+  | 'grass' | 'path' | 'sand' | 'water' | 'fence' | 'pine' | 'cherry' | 'lantern' | 'flower'
   | 'dock' | 'farm' | 'bench' | 'forest' | 'bush' | 'bridge' | 'flowersYellow' | 'flowersPurple'
   | 'rock' | 'well' | 'table' | 'firewood' | 'signpost'
   | 'mtGround' | 'mtRock' | 'mtStream' | 'mtBridge' | 'mtSteps' | 'mtSpring' | 'mtCairn' | 'mtMushroomLog' | 'mtPineBig'
@@ -21,8 +24,9 @@ const DECOR: Partial<Record<VillageTile['type'], TileSpriteKey>> = {
   bush: 'bush', rock: 'rock', well: 'well', table: 'table', firewood: 'firewood', signpost: 'signpost',
 };
 
-/** 솔숲 산길·오일장터 타일: variant 가 바닥과 장식을 정합니다. */
+/** 지도마다 variant로 바닥과 장식을 고릅니다. */
 const VARIANT_BASE: Partial<Record<TileVariant, TileSpriteKey>> = {
+  sand: 'sand',
   dirt: 'mtGround', steps: 'mtSteps', stream: 'mtStream', cliff: 'mtRock', logbridge: 'mtStream', paving: 'mkPaving', yut: 'mkPaving',
 };
 const VARIANT_DECOR: Partial<Record<TileVariant, TileSpriteKey>> = {
@@ -82,8 +86,11 @@ export function computeTileVisuals(map: MapDef): TileVisual[] {
     // 건물 출입 칸은 충돌 격자에서 열려 있으므로 바닥도 길로 보여 줍니다.
     if (tile.type === 'building' && isDoorTile(map, tile.x, tile.y)) return { base: doorFloor(tile) ?? 'path', decor: null };
     const around = neighbourBases(tile);
-    // 계곡에 놓인 낚시 자리는 계곡물 위에 그립니다.
-    if (tile.type === 'dock' && around.includes('mtStream')) return { base: 'mtStream', decor: decorFor(tile) };
+    if (tile.type === 'dock') {
+      if (around.includes('mtStream')) return { base: 'mtStream', decor: 'dock' };
+      // 해변 위의 선착장은 바닥에 모래가 비칩니다.
+      if (around.includes('sand')) return { base: 'sand', decor: 'dock' };
+    }
     const own = ownBase(tile);
     if (own) return { base: own, decor: decorFor(tile) };
     // 바닥이 없는 칸(나무·바위·벤치 등)은 이웃 바닥 중 가장 많은 것을 깝니다(물은 제외).
@@ -110,8 +117,17 @@ export function tileVisualsFor(map: MapDef): TileVisual[] {
  * 청크 한 장을 그릴 그림 목록: 가장 많은 바닥은 반복 이미지 한 장으로 깔고,
  * 다른 바닥과 장식만 칸마다 그립니다.
  */
-type ChunkLayers = { dominant: TileSpriteKey; cells: { x: number; y: number; base: TileSpriteKey | null; decor: TileSpriteKey | null }[] };
+type ChunkLayers = {
+  dominant: TileSpriteKey;
+  bases: TileSpriteKey[];
+  cells: { x: number; y: number; base: TileSpriteKey | null; decor: TileSpriteKey | null }[];
+};
 const chunkCache = new WeakMap<MapDef, Map<string, ChunkLayers>>();
+
+/** 사전 합성한 바닥은 현재 타일 순서와 일치할 때만 표시합니다. */
+export function floorChunkSignature(cols: number, bases: readonly TileSpriteKey[]): string {
+  return `${cols}:${bases.join(',')}`;
+}
 
 export function chunkLayers(
   map: MapDef,
@@ -145,7 +161,7 @@ export function chunkLayers(
   const cells = inChunk
     .map(({ x, y, visual }) => ({ x, y, base: visual.base === dominant ? null : visual.base, decor: visual.decor }))
     .filter((cell) => cell.base || cell.decor);
-  const result = { dominant, cells };
+  const result = { dominant, bases: inChunk.map(({ visual }) => visual.base), cells };
   chunks.set(key, result);
   return result;
 }

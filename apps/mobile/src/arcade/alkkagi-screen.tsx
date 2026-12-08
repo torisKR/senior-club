@@ -1,19 +1,20 @@
 import { randomUUID } from 'expo-crypto';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, type ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { PixelRadius } from '@/components/game/pixel-theme';
 import { AppText, Card, Screen, SeniorButton } from '@/components/ui';
 import { FontWeights, Layout, Radius, Spacing } from '@/constants/theme';
 import { useAppState } from '@/hooks/use-app-state';
+import { useWorldActive } from '@/world/use-world-active';
 
 import { playSfx } from '@/audio/sound-manager';
 import { FocusedBackgroundAudio } from '@/audio/focused-background-audio';
 
 import { createInitialAlkkagiStones, hasAlkkagiProgress, type AlkkagiStone } from './arcade-logic';
 import { createSeededRandom } from './alkkagi-ai';
-import { AlkkagiBoard, type AlkkagiPlayback } from './alkkagi-board';
-import { shotToward, type AlkkagiShot } from './alkkagi-physics';
+import { AlkkagiBoard, alkkagiAimLabel, type AlkkagiPlayback } from './alkkagi-board';
+import { previewAlkkagiAim, shotToward, type AlkkagiShot } from './alkkagi-physics';
 import { resolveAlkkagiTurn, type AlkkagiTurn } from './alkkagi-turn';
 import {
   ALKKAGI_BUTTON_POWERS as BUTTON_POWERS, ALKKAGI_DEFAULT_POWER_MODE, ALKKAGI_TRIAL_AI_LEVEL, ALKKAGI_WEAK_POWER_NOTE,
@@ -25,6 +26,7 @@ import { alkkagiStars } from './round-stars';
 import { RoundStarsView } from './round-stars-view';
 import { ArcadeInputSaveNotice, ArcadeSaveNotice } from './arcade-save-notice';
 import { ArcadeQuickSettings } from './arcade-quick-settings';
+import { ArcadeResultSection } from './arcade-result-section';
 import { CompanionCoach } from '@/rpg/companion-coach';
 import { GAME_COACH } from '@/rpg/companion-lines';
 import { useRpg } from '@/rpg/rpg-store';
@@ -45,8 +47,6 @@ const BOARD_ART = {
 };
 const ROUND_KEY = 'senior_club_alkkagi_round_v1';
 const MAX_BOARD_SIZE = 420;
-/** 버튼으로 튕길 때 손끝처럼 조금 흔들리는 각도(±). 어렵게 하려는 것이 아니라 끌기와 너무 벌어지지 않게 하는 정도입니다. */
-const BUTTON_WOBBLE_DEG = 3;
 const CANCEL_BANNER = '튕기기를 취소했어요. 튕기려면 내 돌을 누른 채 더 길게 당겼다 놓으세요.';
 const START_BANNER = '내 흑석(★)을 튕겨 상대 백석(◎)을 판 밖으로 밀어내세요. 내 돌도 판 밖으로 나갈 수 있어요.';
 
@@ -62,21 +62,24 @@ const mark = (id: string) => `${id.startsWith('p') ? '★' : '◎'}${id.slice(1)
 const marks = (ids: readonly string[]) => [...ids].sort().map(mark).join(', ');
 const aliveOf = (stones: readonly AlkkagiStone[], owner: AlkkagiStone['owner']) => stones.filter((stone) => stone.owner === owner && stone.alive);
 
-/** 한 차례(내 튕기기 + 상대 응수)에 일어난 일을 글로 풀어 줍니다. */
-function describeTurn(turn: AlkkagiTurn, opponentName: string): string {
-  const mine = [
+function describePlayerFlick(turn: AlkkagiTurn): string {
+  return [
     turn.knockedOutByMe.length ? `상대 돌 ${marks(turn.knockedOutByMe)} 장외` : '상대 돌을 밀어내지 못했어요',
     turn.lostByMe.length ? `내 돌 ${marks(turn.lostByMe)}도 장외` : '',
-  ];
+  ].filter(Boolean).join(' · ');
+}
+
+/** 한 차례(내 튕기기 + 상대 응수)에 일어난 일을 글로 풀어 줍니다. */
+function describeTurn(turn: AlkkagiTurn, opponentName: string, playerSummary: string): string {
   const theirs = turn.aiShooterId ? [
     `${opponentName}이 ${mark(turn.aiShooterId)}을 튕겼어요`,
     turn.knockedOutByOpponent.length ? `내 돌 ${marks(turn.knockedOutByOpponent)} 장외` : '내 돌은 무사해요',
     turn.lostByOpponent.length ? `상대 돌 ${marks(turn.lostByOpponent)}은 스스로 장외` : '',
   ] : [];
-  return [...mine, ...theirs].filter(Boolean).join(' · ');
+  return [playerSummary, ...theirs].filter(Boolean).join(' · ');
 }
 
-function ModeSwitch({ dragMode, stacked, onChange }: { dragMode: boolean; stacked: boolean; onChange: (drag: boolean) => void }) {
+function ModeSwitch({ dragMode, stacked, disabled, onChange }: { dragMode: boolean; stacked: boolean; disabled: boolean; onChange: (drag: boolean) => void }) {
   const options = [
     { id: 'drag', drag: true, label: '끌어서 튕기기', sub: '돌을 당겼다 놓기' },
     { id: 'buttons', drag: false, label: '버튼으로 튕기기', sub: '끌기가 어려울 때' },
@@ -90,7 +93,8 @@ function ModeSwitch({ dragMode, stacked, onChange }: { dragMode: boolean; stacke
             key={option.id}
             testID={`alkkagi-mode-${option.id}`}
             accessibilityRole="button"
-            accessibilityState={{ selected }}
+            accessibilityState={{ selected, disabled }}
+            disabled={disabled}
             accessibilityLabel={`${option.label}, ${option.sub}${selected ? ', 선택됨' : ''}`}
             onPress={() => onChange(option.drag)}
             style={[styles.modeChip, stacked && styles.stackedControl, selected && styles.modeChipSelected]}>
@@ -105,8 +109,8 @@ function ModeSwitch({ dragMode, stacked, onChange }: { dragMode: boolean; stacke
   );
 }
 
-function ButtonControls({ stacked, powerMode, disabled, onPower, onNextShooter, onNextTarget, onFlick }: {
-  stacked: boolean; powerMode: PowerMode; disabled: boolean;
+function ButtonControls({ stacked, powerMode, disabled, shootLabel, onPower, onNextShooter, onNextTarget, onFlick }: {
+  stacked: boolean; powerMode: PowerMode; disabled: boolean; shootLabel: string;
   onPower: (mode: PowerMode) => void; onNextShooter: () => void; onNextTarget: () => void; onFlick: () => void;
 }) {
   return (
@@ -119,7 +123,8 @@ function ButtonControls({ stacked, powerMode, disabled, onPower, onNextShooter, 
               key={mode.id}
               testID={`alkkagi-power-${mode.id}`}
               accessibilityRole="button"
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
               onPress={() => onPower(mode.id)}
               style={[styles.powerChip, stacked && styles.stackedControl, selected && styles.powerChipSelected]}>
               <AppText variant="bodyStrong" style={{ color: selected ? '#FFFFFF' : '#182620', textAlign: 'center' }}>{mode.label}</AppText>
@@ -130,15 +135,15 @@ function ButtonControls({ stacked, powerMode, disabled, onPower, onNextShooter, 
       </View>
       <View style={[styles.actionRow, stacked && styles.stackedRow]}>
         <View style={stacked ? styles.stackedControl : { flex: 1 }}>
-          <SeniorButton testID="btn-alkkagi-switch-stone" label="내 알 바꾸기" variant="secondary" onPress={onNextShooter} />
+          <SeniorButton testID="btn-alkkagi-switch-stone" label="내 알 바꾸기" variant="secondary" disabled={disabled} onPress={onNextShooter} />
         </View>
         <View style={stacked ? styles.stackedControl : { flex: 1 }}>
-          <SeniorButton testID="btn-alkkagi-switch-target" label="목표 알 바꾸기" variant="secondary" onPress={onNextTarget} />
+          <SeniorButton testID="btn-alkkagi-switch-target" label="목표 알 바꾸기" variant="secondary" disabled={disabled} onPress={onNextTarget} />
         </View>
       </View>
       <SeniorButton
         testID="btn-alkkagi-flick"
-        label={disabled ? '위쪽에서 상대 변경을 확인해 주세요' : '알 튕기기 (타격!)'}
+        label={shootLabel}
         variant="accent"
         disabled={disabled}
         onPress={onFlick}
@@ -153,6 +158,8 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   const stackControls = width < 360 || fontScale >= 1.3 || largeTextEnabled;
   const boardSize = Math.min(MAX_BOARD_SIZE, width - Layout.screenPadding * 2);
   const reduceMotion = useReduceMotion();
+  const screenActive = useWorldActive();
+  const screenScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const { recordAlkkagiWin, triggerHaptic, state, appearance } = useArcade();
   const { completeQuestStep, recordGameWithNpc, recordStoryResult } = useRpg();
   const [storage] = useState(getRpgStorage);
@@ -179,26 +186,34 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   const roundSave = useRoundSave(storage, roundKey, loadedRound, { opponentIdx, stones, selectedPlayerId, selectedTargetId, powerMode, matchDoubleKnockouts, bannerText, storyAttemptId });
   const [pendingOpponent, setPendingOpponent] = useState<number | null>(null);
   const [scrollCallout, setScrollCallout] = useState<string | null>(null);
+  const [completedHere, setCompletedHere] = useState(false);
   // 돌이 굴러가는 동안의 재생 정보. 결과(stones)는 튕긴 즉시 저장하고, 화면은 재생이 끝난 뒤 결과를 보여 줍니다.
-  const [playback, setPlayback] = useState<AlkkagiPlayback | null>(null);
-  const [opponentMoving, setOpponentMoving] = useState(false);
+  const [playback, setPlayback] = useState<(AlkkagiPlayback & { playerSummary: string }) | null>(null);
+  const [playbackPhase, setPlaybackPhase] = useState<'player' | 'pause' | 'opponent'>('player');
   const [dragging, setDragging] = useState(false);
-  const { mode: inputMode, choose: setInputMode, saveFailed: inputSaveFailed } = useArcadeInput('alkkagi');
+  const { mode: inputMode, choose: setInputMode, saveFailed: inputSaveFailed, screenReader } = useArcadeInput('alkkagi');
   const dragMode = inputMode === 'drag';
   // 동작 줄이기를 켜면 굴러가는 장면 없이 바로 결과를 보여 줍니다.
   const moving = playback !== null && reduceMotion === false;
 
   // 재생 중에는 아직 결과가 보이지 않도록, 그 시점까지의 판으로 현황을 셉니다.
-  const shownStones = moving ? playback.frames[opponentMoving && playback.aiStartFrame !== null ? playback.aiStartFrame : 0] : stones;
+  const shownFrame = playbackPhase === 'player' ? 0 : playback?.playerRestFrame ?? 0;
+  const shownStones = moving ? playback.frames[shownFrame] : stones;
   const alivePlayers = useMemo(() => aliveOf(stones, 'player'), [stones]);
   const aliveEnemies = useMemo(() => aliveOf(stones, 'ai'), [stones]);
   const won = !moving && aliveEnemies.length === 0;
   const lost = !moving && !won && alivePlayers.length === 0;
   const matchOver = aliveEnemies.length === 0 || alivePlayers.length === 0;
+  const nextOpponentIdx = (opponentIdx + 1) % AI_OPPONENTS.length;
 
   const activeShooter = alivePlayers.find((s) => s.id === selectedPlayerId) ?? alivePlayers[0];
   const activeTarget = aliveEnemies.find((s) => s.id === selectedTargetId) ?? aliveEnemies[0];
   const buttonPower = BUTTON_POWERS.find((mode) => mode.id === powerMode)?.power ?? 1;
+  const buttonPlan = useMemo(() => {
+    if (dragMode || !activeShooter || !activeTarget) return null;
+    const shot = shotToward(activeShooter, activeTarget, buttonPower);
+    return { shot, aim: previewAlkkagiAim(stones, activeShooter, shot) };
+  }, [dragMode, activeShooter, activeTarget, buttonPower, stones]);
 
   const resetMatch = (nextOppIdx = opponentIdx) => {
     triggerHaptic('light');
@@ -208,11 +223,17 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
     setSelectedTargetId('a2');
     setMatchDoubleKnockouts(0);
     setScrollCallout(null);
+    setCompletedHere(false);
     setPlayback(null);
-    setOpponentMoving(false);
+    setPlaybackPhase('player');
     if (story) setStoryAttemptId(randomUUID());
     setPendingOpponent(null);
     setBannerText(`${story?.climaxTrial.opponentName ?? AI_OPPONENTS[nextOppIdx].name}과의 새 대국이 시작되었습니다!`);
+  };
+
+  const continueFromResult = (nextOppIdx: number) => {
+    resetMatch(nextOppIdx);
+    if (screenReader === false) screenScroll.current?.scrollTo({ y: 0, animated: false });
   };
 
   const selectOpponent = (idx: number) => {
@@ -238,6 +259,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   };
 
   const finishWin = (doubles: number, detail: string) => {
+    setCompletedHere(true);
     playSfx('chime', state.soundEnabled);
     const storyRecorded = story && storyAttemptId ? recordStoryResult({ type: 'alkkagi', doubleKnockouts: doubles, chapterId: story.id, attemptId: storyAttemptId }) : false;
     const storyNote = story ? (!storyRecorded ? ' 이야기 기록이 반영되지 않았어요. 마을에서 진행 상태를 확인해 주세요.' : story.id === 'chapter_2' || doubles > 0 ? ' 이야기 목표를 마쳤습니다.' : ' 이야기 목표인 일석이조는 이루지 못해 다시 도전할 수 있습니다.') : '';
@@ -248,6 +270,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   };
 
   const finishLoss = (detail: string) => {
+    setCompletedHere(true);
     if (story && storyAttemptId) recordStoryResult({ type: 'alkkagi', outcome: 'failure', chapterId: story.id, attemptId: storyAttemptId });
     setBannerText(`아쉽게 졌어요. 내 돌이 모두 판 밖으로 나갔습니다. ${detail}${story ? ' · 완료하지 못한 시도로 기록했어요.' : ''}`);
   };
@@ -260,13 +283,17 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
 
     const turn = resolveAlkkagiTurn(stones, shot, opponentIdx, random, doubleTrial ? ALKKAGI_TRIAL_AI_LEVEL : undefined);
     const doubles = matchDoubleKnockouts + (turn.doubleKnockout ? 1 : 0);
-    const detail = describeTurn(turn, opponent.name);
+    const playerSummary = describePlayerFlick(turn);
+    const detail = describeTurn(turn, opponent.name, playerSummary);
     setStones(turn.stones);
     setMatchDoubleKnockouts(doubles);
     if (turn.doubleKnockout) playSfx('combo', state.soundEnabled);
     setScrollCallout(turn.doubleKnockout ? '일석이조(一石二鳥)! 승리 보상 +50 CP' : null);
-    setOpponentMoving(false);
-    setPlayback(reduceMotion === false && turn.frames.length > 1 ? { key: Date.now(), frames: turn.frames, hits: turn.hits, aiStartFrame: turn.aiStartFrame } : null);
+    setPlaybackPhase('player');
+    setPlayback(reduceMotion === false && turn.frames.length > 1 ? {
+      key: Date.now(), frames: turn.frames, hits: turn.hits, playerRestFrame: turn.playerRestFrame,
+      aiStartFrame: turn.aiStartFrame, playerSummary,
+    } : null);
 
     if (turn.result === 'win') finishWin(doubles, detail);
     else if (turn.result === 'lose') finishLoss(detail);
@@ -278,25 +305,21 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
   };
 
   const handleButtonFlick = () => {
-    if (!activeShooter || !activeTarget) return;
-    const straight = shotToward(activeShooter, activeTarget, buttonPower);
-    const wobble = ((random() * 2 - 1) * BUTTON_WOBBLE_DEG * Math.PI) / 180;
-    const cos = Math.cos(wobble);
-    const sin = Math.sin(wobble);
-    handleShot({ ...straight, vx: straight.vx * cos - straight.vy * sin, vy: straight.vx * sin + straight.vy * cos });
+    if (buttonPlan) handleShot(buttonPlan.shot);
   };
 
   // 버튼 조작에서는 고른 돌·힘으로 일석이조가 나오는지 글로도(낭독기 포함) 알려 줍니다.
   const buttonDoubleAngle = useMemo(() => {
-    if (!doubleTrial || dragMode || !activeShooter || !activeTarget) return false;
-    const distance = Math.hypot(activeTarget.x - activeShooter.x, activeTarget.y - activeShooter.y) || 1;
-    return isDoubleKnockoutAim(stones, activeShooter.id, (activeTarget.x - activeShooter.x) / distance, (activeTarget.y - activeShooter.y) / distance, buttonPower);
-  }, [doubleTrial, dragMode, stones, activeShooter, activeTarget, buttonPower]);
+    const aim = buttonPlan?.aim;
+    if (!doubleTrial || moving || !activeShooter || !aim?.hit) return false;
+    return isDoubleKnockoutAim(stones, activeShooter.id, aim.dirX, aim.dirY, buttonPower);
+  }, [doubleTrial, moving, stones, activeShooter, buttonPlan, buttonPower]);
 
-  const liveBanner = !moving ? bannerText : opponentMoving ? `${opponent.name}이 돌을 튕겼습니다…` : '돌이 굴러갑니다…';
+  const liveBanner = !moving ? bannerText : playbackPhase === 'opponent' ? `${opponent.name}이 돌을 튕겼습니다…`
+    : playbackPhase === 'pause' ? playback.playerSummary : '돌이 굴러갑니다…';
 
   return (
-    <Screen testID="alkkagi-screen" contentContainerStyle={styles.container} scrollViewProps={{ scrollEnabled: !dragging }}>
+    <Screen testID="alkkagi-screen" contentContainerStyle={styles.container} scrollRef={screenScroll} scrollViewProps={{ scrollEnabled: !dragging }}>
       <FocusedBackgroundAudio source={BGM_CLUB_LOUNGE} enabled={state.soundEnabled} />
       <ArcadeSaveNotice />
       <ArcadeQuickSettings />
@@ -310,7 +333,8 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
                 key={opp.id}
                 testID={`alkkagi-opponent-${opp.id}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active, disabled: moving || dragging }}
+                disabled={moving || dragging}
                 onPress={() => selectOpponent(idx)}
                 style={[styles.oppTab, stackControls && styles.stackedControl, active && styles.oppTabActive]}>
                 <AppText
@@ -318,8 +342,12 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
                   style={{
                     color: active ? '#182620' : '#FCF9F2',
                     fontFamily: FontWeights.emphasis,
+                    textAlign: 'center',
                   }}>
                   {opp.name}
+                </AppText>
+                <AppText variant="caption" style={{ color: active ? '#315B38' : '#E4EDDA', textAlign: 'center' }}>
+                  {opp.title}
                 </AppText>
               </Pressable>
             );
@@ -355,7 +383,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
           onConfirm={() => resetMatch(pendingOpponent)}
         />
       ) : null}
-      <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />
+      {won || lost ? null : <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />}
       {story && storyAttemptId ? <StoryTrialNotice chapter={story} onLeave={onLeaveStory} canAbandon={!matchOver && !moving} onAbandon={() => {
         recordStoryResult({ type: 'alkkagi', outcome: 'failure', chapterId: story.id, attemptId: storyAttemptId });
         resetMatch(opponentIdx);
@@ -376,6 +404,13 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
       {/* 함께 한 판 — 최 사범 코치 패널 */}
       <CompanionCoach npcId={GAME_COACH.alkkagi} mood={won ? 'success' : 'start'} />
 
+      {!won && !lost ? (
+        <>
+          <ModeSwitch dragMode={dragMode} stacked={stackControls} disabled={moving || dragging || pendingOpponent !== null}
+            onChange={(drag) => { triggerHaptic('light'); setInputMode(drag ? 'drag' : 'button'); }} />
+          {inputSaveFailed ? <ArcadeInputSaveNotice /> : null}
+        </>
+      ) : null}
       <AppText variant="caption" style={styles.selectionGuide}>
         {dragMode
           ? '내 흑석(★)을 누른 채 뒤로 당겼다 놓으면 반대쪽으로 날아갑니다. 길게 당길수록 세게 나가고, 제자리로 되돌려 놓으면 취소됩니다.'
@@ -392,55 +427,53 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
         targetId={activeTarget?.id}
         celadon={appearance.stone === 'celadon'}
         doubleHint={doubleTrial}
-        buttonPower={buttonPower}
+        buttonAim={buttonPlan?.aim ?? null}
+        buttonDoubleAngle={buttonDoubleAngle}
         onSelectStone={selectStone}
         onFlick={handleShot}
         onDragChange={setDragging}
         onDragCancel={() => { if (!matchOver) setBannerText(CANCEL_BANNER); }}
         onHit={() => { playSfx('stoneClack', state.soundEnabled); triggerHaptic('light'); }}
-        onOpponentStart={() => setOpponentMoving(true)}
-        onPlaybackDone={() => { setPlayback(null); setOpponentMoving(false); }}
+        onPlayerRest={() => setPlaybackPhase('pause')}
+        onOpponentStart={() => setPlaybackPhase('opponent')}
+        onPlaybackDone={() => { setPlayback(null); setPlaybackPhase('player'); }}
       />
 
       {/* 3. 하단 조준 및 타격 컨트롤 */}
       {won || lost ? (
-        <Card style={won ? styles.victoryCard : styles.defeatCard}>
-          {won ? <RoundStarsView stars={alkkagiStars(alivePlayers.length)} title="대국 승리!" /> : null}
-          <AppText variant="sectionTitle" accessibilityLiveRegion="polite" style={{ color: won ? '#0E5142' : '#762E10' }}>
-            {bannerText}
-          </AppText>
-          <SeniorButton
-            testID="btn-alkkagi-same-opponent"
-            label={won ? '같은 상대와 다시 대국하기' : '다시 대국하기'}
-            variant={won ? 'secondary' : 'primary'}
-            onPress={() => resetMatch(opponentIdx)}
-          />
-          {won && !story ? <SeniorButton
-            testID="btn-alkkagi-rematch"
-            label="다음 사범과 새 대국 시작하기 ▶"
-            variant="primary"
-            onPress={() => resetMatch((opponentIdx + 1) % AI_OPPONENTS.length)}
-          /> : null}
-        </Card>
+        <ArcadeResultSection scrollRef={screenScroll} reveal={screenActive && completedHere && !dragging && screenReader === false} animated={reduceMotion === false}>
+          <Card style={won ? styles.victoryCard : styles.defeatCard}>
+            {won ? <RoundStarsView stars={alkkagiStars(alivePlayers.length)} title="대국 승리!"
+              detail={`판에 남은 내 돌 ${alivePlayers.length}개`} celebrate={completedHere} /> : null}
+            <AppText variant="sectionTitle" accessibilityLiveRegion="polite" style={{ color: won ? '#0E5142' : '#762E10' }}>
+              {bannerText}
+            </AppText>
+            <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />
+            {won && !story ? <SeniorButton testID="btn-alkkagi-rematch"
+              label={`${AI_OPPONENTS[nextOpponentIdx].name}과 대국하기`}
+              variant="primary" onPress={() => continueFromResult(nextOpponentIdx)} /> : null}
+            <SeniorButton testID="btn-alkkagi-same-opponent" label={won ? '같은 상대와 다시 대국하기' : '다시 대국하기'}
+              variant={won && !story ? 'secondary' : 'primary'} onPress={() => continueFromResult(opponentIdx)} />
+          </Card>
+        </ArcadeResultSection>
       ) : (
         <Card style={styles.controlCard}>
           <AppText variant="bodyStrong" accessibilityLiveRegion="polite" style={{ color: '#182620' }}>
             {liveBanner}
           </AppText>
-          {/* 굴러가는 동안에도 그대로 둡니다 — 카드 높이가 바뀌면 바둑판이 화면에서 밀려납니다. */}
-          <ModeSwitch dragMode={dragMode} stacked={stackControls} onChange={(drag) => { triggerHaptic('light'); setInputMode(drag ? 'drag' : 'button'); }} />
-          {inputSaveFailed ? <ArcadeInputSaveNotice /> : null}
           {dragMode ? null : (
             <>
               <AppText variant="caption" accessibilityLiveRegion="polite" style={styles.selectionGuide}>
-                내 돌 ★{activeShooter?.id.slice(1)} · 목표 돌 ◎{activeTarget?.id.slice(1)} 선택 중. 점선이 날아갈 방향을 보여 줍니다. 손끝처럼 조금 흔들릴 수 있어요.
+                내 돌 ★{activeShooter?.id.slice(1)} · 목표 돌 ◎{activeTarget?.id.slice(1)} 선택 중.
+                {buttonPlan?.aim && !moving ? ` ${alkkagiAimLabel(buttonPlan.aim)}` : ''}
                 {buttonDoubleAngle ? ' ★ 일석이조 각이에요! 지금 튕기면 두 개를 함께 밀어낼 수 있어요.' : doubleTrial ? ' 내 돌·목표 돌·힘을 바꾸다 ‘일석이조 각’ 글자가 나오면 튕기세요.' : ''}
-                {powerMode === 'precision' ? ` ${ALKKAGI_WEAK_POWER_NOTE}` : ''}
+                {doubleTrial && powerMode === 'precision' ? ` ${ALKKAGI_WEAK_POWER_NOTE}` : ''}
               </AppText>
               <ButtonControls
                 stacked={stackControls}
                 powerMode={powerMode}
-                disabled={pendingOpponent !== null}
+                disabled={moving || pendingOpponent !== null}
+                shootLabel={pendingOpponent !== null ? '위쪽에서 상대 변경을 확인해 주세요' : moving ? '돌이 굴러가고 있어요' : '알 튕기기 (타격!)'}
                 onPower={(mode) => { triggerHaptic('light'); setPowerMode(mode); }}
                 onNextShooter={() => cycle(alivePlayers, activeShooter?.id, setSelectedPlayerId)}
                 onNextTarget={() => cycle(aliveEnemies, activeTarget?.id, setSelectedTargetId)}

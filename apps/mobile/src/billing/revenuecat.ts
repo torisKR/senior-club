@@ -15,9 +15,10 @@ let configurePromise: Promise<void> | null = null;
 export async function withRevenueCat<T>(
   action: (sdk: typeof Purchases | null) => Promise<T>
 ): Promise<T> {
-  if (Platform.OS !== 'android') {
-    return action(null);
-  }
+  const configuredIOSKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY?.trim();
+  const apiKey = Platform.OS === 'android' ? REVENUECAT_ANDROID_KEY :
+    Platform.OS === 'ios' && /^appl_[A-Za-z0-9]+$/.test(configuredIOSKey ?? '') ? configuredIOSKey : undefined;
+  if (!apiKey) return action(null);
 
   if ((Constants.executionEnvironment as string) === 'storeClient') {
     const error: RevenueCatError = {
@@ -31,11 +32,12 @@ export async function withRevenueCat<T>(
     if (!configurePromise) {
       configurePromise = (async () => {
         Purchases.configure({
-          apiKey: REVENUECAT_ANDROID_KEY,
+          apiKey,
           purchasesAreCompletedBy: {
             type: PURCHASES_ARE_COMPLETED_BY_TYPE.MY_APP,
             storeKitVersion: STOREKIT_VERSION.STOREKIT_2,
           },
+          ...(Platform.OS === 'ios' ? { automaticDeviceIdentifierCollectionEnabled: false } : {}),
         });
         configured = true;
       })().finally(() => {
@@ -44,7 +46,7 @@ export async function withRevenueCat<T>(
     }
     await configurePromise;
   }
-  // With no app account, let RevenueCat use its device-cached identity. Google
-  // Play remains the source of truth for the app's non-consumable purchases.
+  // With no app account, let RevenueCat use its device-cached identity. The
+  // platform store remains the source of truth for non-consumable purchases.
   return action(Purchases);
 }

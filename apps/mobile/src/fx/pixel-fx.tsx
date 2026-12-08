@@ -18,6 +18,7 @@ const SHEETS: Record<FxName, number> = {
   impact: require('../../assets/game/rpg/fx/impact.png'),
   match: require('../../assets/game/rpg/fx/match.png'),
   heal: require('../../assets/game/rpg/fx/heal.png'),
+  letter: require('../../assets/game/rpg/fx/letter.png'),
 };
 
 export interface PixelFxProps {

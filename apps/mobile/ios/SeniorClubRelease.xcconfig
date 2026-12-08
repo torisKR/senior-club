@@ -1,0 +1,6 @@
+// Placeholders cannot pass the Release build phase. Real settings are generated locally.
+SENIOR_CLUB_BUNDLE_ID = com.example.seniorclub.placeholder
+SENIOR_CLUB_BUILD_NUMBER = 1
+SENIOR_CLUB_MARKETING_VERSION = 0.2.0
+SENIOR_CLUB_ADMOB_APP_ID = unresolved
+#include? "SeniorClubRelease.local.xcconfig"

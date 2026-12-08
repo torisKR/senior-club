@@ -1,4 +1,4 @@
-import { GOOGLE_ANDROID_TEST_BANNER_ID, PRODUCTION_ADMOB_ANDROID_BANNER_ID } from './ids';
+import { GOOGLE_ANDROID_TEST_BANNER_ID, GOOGLE_IOS_TEST_BANNER_ID, PRODUCTION_ADMOB_ANDROID_BANNER_ID } from './ids';
 
 const ADMOB_AD_UNIT_ID = /^ca-app-pub-\d{16}\/\d{10}$/;
 
@@ -22,5 +22,14 @@ export function resolveAndroidBannerId({
   if (!ADMOB_AD_UNIT_ID.test(candidate)) {
     return null;
   }
+  return candidate;
+}
+
+export function resolveIOSBannerId({ configuredId, isDevelopment }: BannerIdOptions): string | null {
+  if (isDevelopment) return GOOGLE_IOS_TEST_BANNER_ID;
+  const candidate = configuredId?.trim() ?? '';
+  if (!ADMOB_AD_UNIT_ID.test(candidate) || candidate.startsWith('ca-app-pub-3940256099942544') ||
+      candidate === PRODUCTION_ADMOB_ANDROID_BANNER_ID ||
+      candidate === process.env.EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID?.trim()) return null;
   return candidate;
 }

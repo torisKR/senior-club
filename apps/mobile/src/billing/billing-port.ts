@@ -38,6 +38,8 @@ export interface BillingPort {
   ownedTokens(productId?: string): Promise<BillingProbe>;
   buy(productId: string): Promise<BillingPurchase>;
   finish(purchase: BillingPurchase): Promise<void>;
+  /** Optional account sync. Call only from a user-initiated restore. */
+  syncForRestore?(): Promise<void>;
   subscribeReconciliation?(listener: () => void): () => void;
 }
 

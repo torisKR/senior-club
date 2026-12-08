@@ -508,78 +508,96 @@ export function findFirstSacheonseongHint(
   return null;
 }
 
-/** 같은 패로 채운 판에서 제거 가능한 순서를 만든 뒤 문양을 배정합니다. */
-export function createSacheonseongDeal(stage: number): {
-  board: SacheonseongCell[][];
-  solution: [{ row: number; col: number }, { row: number; col: number }][];
-} {
-  const original = createSacheonseongBoard(4, 6);
-  const working = original.map((row) => row.map((cell) => ({ ...cell, motifId: 'crane' as string | null })));
-  const solution: [{ row: number; col: number }, { row: number; col: number }][] = [];
-  let seed = (Math.max(1, Math.floor(stage)) * 2654435761) >>> 0;
-  const choose = (length: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed % length;
-  };
-  while (solution.length < 12) {
+type SacheonseongPair = [Pick<SacheonseongCell, 'row' | 'col'>, Pick<SacheonseongCell, 'row' | 'col'>];
+
+function shuffleInPlace<T>(values: T[], choose: (length: number) => number) {
+  for (let i = values.length - 1; i > 0; i -= 1) {
+    const j = choose(i + 1);
+    [values[i], values[j]] = [values[j], values[i]];
+  }
+}
+
+function placeSacheonseongPairs(board: SacheonseongCell[][], solution: readonly SacheonseongPair[], motifs: readonly string[]) {
+  solution.forEach(([a, b], index) => {
+    board[a.row][a.col].motifId = motifs[index];
+    board[b.row][b.col].motifId = motifs[index];
+  });
+}
+
+/** 채워진 자리에 같은 문양을 가정하고, 실제로 이어지는 제거 순서를 찾습니다. */
+function arrangeSacheonseongPairs(
+  original: readonly (readonly SacheonseongCell[])[],
+  motifs: string[],
+  choose: (length: number) => number,
+  unpaired: readonly string[] = [],
+): { board: SacheonseongCell[][]; solution: SacheonseongPair[] } | null {
+  const working = original.map((row) => row.map((cell) => ({ ...cell, motifId: cell.motifId ? 'crane' : null })));
+  const solution: SacheonseongPair[] = [];
+  while (solution.length < motifs.length) {
     const slots = working.flat().filter((cell) => cell.motifId !== null);
-    for (let i = slots.length - 1; i > 0; i -= 1) {
-      const j = choose(i + 1);
-      [slots[i], slots[j]] = [slots[j], slots[i]];
-    }
+    shuffleInPlace(slots, choose);
+    // 두 행의 맨 왼쪽 패는 판 바깥으로 이을 수 있고, 한 행의 이웃 패는 바로 이을 수 있습니다.
     let pair: [SacheonseongCell, SacheonseongCell] | null = null;
-    for (let i = 0; i < slots.length && !pair; i += 1) for (let j = i + 1; j < slots.length; j += 1) {
-      if (findSacheonseongPath(working, slots[i], slots[j])) { pair = [slots[i], slots[j]]; break; }
+    for (let i = 0; i < slots.length && !pair; i += 1) {
+      for (let j = i + 1; j < slots.length; j += 1) {
+        if (findSacheonseongPath(working, slots[i], slots[j])) {
+          pair = [slots[i], slots[j]];
+          break;
+        }
+      }
     }
-    if (!pair) {
-      // 예기치 못한 막힘에도 기존의 짝 배치는 항상 완주할 수 있습니다.
-      return { board: original, solution: original.flatMap((row) => [0, 2, 4].map((col) => [row[col], row[col + 1]] as [{ row: number; col: number }, { row: number; col: number }])) };
-    }
+    if (!pair) return null;
     const [a, b] = pair;
     solution.push([{ row: a.row, col: a.col }, { row: b.row, col: b.col }]);
     working[a.row][a.col].motifId = null;
     working[b.row][b.col].motifId = null;
   }
+
   const board = original.map((row) => row.map((cell) => ({ ...cell, motifId: null as string | null })));
-  const motifs = original.flat().filter((_, index) => index % 2 === 0).map((cell) => cell.motifId!);
-  for (let i = motifs.length - 1; i > 0; i -= 1) {
-    const j = choose(i + 1);
-    [motifs[i], motifs[j]] = [motifs[j], motifs[i]];
-  }
-  solution.forEach(([a, b], index) => {
-    board[a.row][a.col].motifId = motifs[index];
-    board[b.row][b.col].motifId = motifs[index];
+  shuffleInPlace(motifs, choose);
+  placeSacheonseongPairs(board, solution, motifs);
+  working.flat().filter((cell) => cell.motifId !== null).forEach(({ row, col }, index) => {
+    board[row][col].motifId = unpaired[index];
   });
   return { board, solution };
 }
 
-/** Rearranges only remaining motifs and tries to leave at least one legal pair. */
-export function shuffleSacheonseongBoard(board: readonly (readonly SacheonseongCell[])[]): SacheonseongCell[][] {
-  const slots = board.flat().filter((cell) => cell.motifId !== null);
-  const motifs = slots.map((cell) => cell.motifId!);
-  if (motifs.length > 2) motifs.push(motifs.shift()!);
-  const withMotifs = (values: readonly string[]) => {
-    let index = 0;
-    return board.map((row) => row.map((cell) => cell.motifId ? { ...cell, motifId: values[index++] } : { ...cell }));
+/** 국 번호가 같으면 같은 초기 배치와 제거 순서를 만듭니다. */
+export function createSacheonseongDeal(stage: number): { board: SacheonseongCell[][]; solution: SacheonseongPair[] } {
+  const original = createSacheonseongBoard(4, 6);
+  const motifs = original.flat().filter((_, index) => index % 2 === 0).map((cell) => cell.motifId!);
+  let seed = (Math.max(1, Math.floor(stage)) * 2654435761) >>> 0;
+  const choose = (length: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % length;
   };
-  const rotated = withMotifs(motifs);
-  if (findFirstSacheonseongHint(rotated)) return rotated;
+  return arrangeSacheonseongPairs(original, motifs, choose) ?? {
+    board: original,
+    solution: original.flatMap((row) => [0, 2, 4].map((col): SacheonseongPair => [row[col], row[col + 1]])),
+  };
+}
 
-  const pairTypes = [...new Set(motifs)].filter((motif) => motifs.filter((id) => id === motif).length >= 2);
-  for (let i = 0; i < slots.length; i += 1) {
-    for (let j = i + 1; j < slots.length; j += 1) {
-      for (const motif of pairTypes) {
-        const values = [...motifs];
-        let source = values.indexOf(motif);
-        [values[i], values[source]] = [values[source], values[i]];
-        source = values.findIndex((value, index) => value === motif && index !== i);
-        [values[j], values[source]] = [values[source], values[j]];
-        const candidate = withMotifs(values);
-        if (findSacheonseongPath(candidate, slots[i], slots[j])) return candidate;
-      }
-    }
+/** 빈칸과 문양 개수는 보존하고, 남은 짝 전체를 이어갈 수 있게 재배치합니다. */
+export function shuffleSacheonseongBoard(board: readonly (readonly SacheonseongCell[])[]): SacheonseongCell[][] {
+  const counts = new Map<string, number>();
+  for (const { motifId } of board.flat()) {
+    if (motifId) counts.set(motifId, (counts.get(motifId) ?? 0) + 1);
   }
-  return rotated;
+  const motifs: string[] = [];
+  const unpaired: string[] = [];
+  for (const [motif, count] of counts) {
+    for (let pair = 0; pair < Math.floor(count / 2); pair += 1) motifs.push(motif);
+    if (count % 2) unpaired.push(motif);
+  }
+  const arranged = arrangeSacheonseongPairs(board, motifs, (length) => Math.floor(Math.random() * length), unpaired);
+  if (!arranged) return board.map((row) => row.map((cell) => ({ ...cell })));
+  const samePairs = arranged.solution.every((pair) => pair.every(({ row, col }) =>
+    arranged.board[row][col].motifId === board[row][col].motifId));
+  if (samePairs && motifs.length > 1) {
+    motifs.push(motifs.shift()!);
+    placeSacheonseongPairs(arranged.board, arranged.solution, motifs);
+  }
+  return arranged.board;
 }
 
 // --- Daily mission calendar reset ---

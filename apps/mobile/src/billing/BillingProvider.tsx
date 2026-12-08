@@ -1,9 +1,10 @@
 import React from 'react';
 
-import type { BillingPort, TokenStore } from './billing-port';
+import { isBillingError, type BillingPort, type TokenStore } from './billing-port';
 import type { PurchaseOutcome, RestoreOutcome } from './remove-ads';
 import { purchaseRemoveAds, restoreRemoveAds, syncEntitlementStatus } from './remove-ads';
 import { REMOVE_ADS_PRODUCT_ID } from './product';
+import { createBillingOperations } from './billing-operations';
 import { useBillingReconciliation } from './use-billing-reconciliation';
 
 export type BillingContextValue = {
@@ -52,31 +53,24 @@ export function BillingProvider({
   const [price, setPrice] = React.useState<string | null>(null);
   const [priceLoaded, setPriceLoaded] = React.useState(false);
   const [priceAttempt, setPriceAttempt] = React.useState(0);
-  const busy = React.useRef(false);
-  const mounted = React.useRef(false);
   const deps = React.useMemo(() => ({ billing, tokens }), [billing, tokens]);
 
-  const refresh = React.useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const next = await syncEntitlementStatus(deps);
-      if (mounted.current) {
-        setOwned((previous) => next.owned ? true : next.verifiedAbsent ? false : previous);
-        setVerifiedAbsent(next.verifiedAbsent);
-        setReady(true);
-      }
-    } finally {
-      busy.current = false;
+  const reconcile = React.useCallback(async (isCurrent: () => boolean) => {
+    const next = await syncEntitlementStatus(deps);
+    if (isCurrent()) {
+      setOwned((previous) => next.owned ? true : next.verifiedAbsent ? false : previous);
+      setVerifiedAbsent(next.verifiedAbsent);
+      setReady(true);
     }
   }, [deps]);
+  const [operations] = React.useState(createBillingOperations);
 
   React.useEffect(() => {
-    mounted.current = true;
-    void refresh();
-    return () => { mounted.current = false; };
-  }, [refresh]);
-  useBillingReconciliation(refresh, billing);
+    operations.start(reconcile);
+    void operations.refresh();
+    return operations.stop;
+  }, [operations, reconcile]);
+  useBillingReconciliation(operations.refresh, billing);
 
   React.useEffect(() => {
     let live = true;
@@ -95,36 +89,33 @@ export function BillingProvider({
     setPriceAttempt((attempt) => attempt + 1);
   }, []);
 
-  const buy = React.useCallback(async (): Promise<PurchaseOutcome> => {
-    if (busy.current) return { status: 'failed', code: 'retryable', retryable: true };
-    busy.current = true;
-    try {
-      const outcome = await purchaseRemoveAds(deps);
-      if (outcome.status === 'pending' && mounted.current) setVerifiedAbsent(false);
-      if (outcome.status === 'owned') {
-        if (mounted.current) setOwned(true);
-        void syncPurchase?.().catch(() => undefined);
-      }
-      return outcome;
-    } finally {
-      busy.current = false;
+  const buy = React.useCallback(() => operations.run<PurchaseOutcome>(async (isCurrent) => {
+    const outcome = await purchaseRemoveAds(deps);
+    if (outcome.status === 'pending' && isCurrent()) setVerifiedAbsent(false);
+    if (outcome.status === 'owned') {
+      if (isCurrent()) setOwned(true);
+      void syncPurchase?.().catch(() => undefined);
     }
-  }, [deps, syncPurchase]);
+    return outcome;
+  }, { status: 'failed', code: 'retryable', retryable: true }), [deps, operations, syncPurchase]);
 
-  const restore = React.useCallback(async (): Promise<RestoreOutcome> => {
-    if (busy.current) return { status: 'failed', code: 'retryable', retryable: true };
-    busy.current = true;
+  const restore = React.useCallback(() => operations.run<RestoreOutcome>(async (isCurrent) => {
     try {
+      await deps.billing.syncForRestore?.();
       const outcome = await restoreRemoveAds(deps);
-      if (outcome.status === 'owned' && mounted.current) setOwned(true);
-      if (mounted.current) setVerifiedAbsent(false);
+      if (isCurrent()) {
+        if (outcome.status === 'owned') setOwned(true);
+        setVerifiedAbsent(false);
+      }
       if (outcome.status === 'owned') void syncPurchase?.().catch(() => undefined);
       return outcome;
+    } catch (error) {
+      const code = isBillingError(error) ? error.code : 'retryable';
+      return { status: 'failed', code, retryable: code === 'retryable' };
     } finally {
-      busy.current = false;
-      void refresh();
+      if (isCurrent()) void operations.refresh();
     }
-  }, [deps, syncPurchase, refresh]);
+  }, { status: 'failed', code: 'retryable', retryable: true }), [deps, operations, syncPurchase]);
 
   const value = React.useMemo<BillingContextValue>(
     () => ({ owned, ready, verifiedAbsent, price, priceLoaded, retryPrice, buy, restore }),

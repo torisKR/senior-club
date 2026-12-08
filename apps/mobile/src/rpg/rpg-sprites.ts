@@ -18,6 +18,7 @@ export type PlayerDirection = 'down' | 'side' | 'up';
 export const TILE_SPRITES = {
   grass: require('../../assets/game/rpg/pixel/tiles/grass.png'),
   path: require('../../assets/game/rpg/pixel/tiles/path.png'),
+  sand: require('../../assets/game/rpg/pixel/tiles/sand.png'),
   water: require('../../assets/game/rpg/pixel/tiles/water.png'),
   fence: require('../../assets/game/rpg/pixel/tiles/fence.png'),
   pine: require('../../assets/game/rpg/tiles/pine_01.png'),
@@ -321,7 +322,11 @@ export const FISH_SPRITES: Record<FishId, SpriteSource> = {
   catfish: require('../../assets/game/rpg/pixel/fish/catfish.png'),
   mandarin: require('../../assets/game/rpg/pixel/fish/mandarin.png'),
   golden: require('../../assets/game/rpg/pixel/fish/golden.png'),
+  goby: require('../../assets/game/rpg/pixel/fish/goby.png'),
+  rockfish: require('../../assets/game/rpg/pixel/fish/rockfish.png'),
 };
+
+export const ONDOL_ROOM: SpriteSource = require('../../assets/game/rpg/pixel/world/ondol_room.jpg');
 
 export const FURNITURE_SPRITES: Record<FurnitureId, SpriteSource> = {
   cabinet: require('../../assets/game/rpg/pixel/furniture/cabinet.png'),
@@ -355,6 +360,8 @@ export const FORAGE_SPRITES: Record<ForageId, SpriteSource> = {
   dandelion: require('../../assets/game/rpg/pixel/forage/dandelion.png'),
   violet: require('../../assets/game/rpg/pixel/forage/violet.png'),
   clover: require('../../assets/game/rpg/pixel/forage/clover.png'),
+  scallop_shell: require('../../assets/game/rpg/pixel/forage/scallop_shell.png'),
+  turban_shell: require('../../assets/game/rpg/pixel/forage/turban_shell.png'),
 };
 
 export const POSTCARDS: Record<string, SpriteSource> = {

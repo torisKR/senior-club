@@ -11,7 +11,7 @@ export interface VendorPurchase {
 const CODE_GROUPS: readonly (readonly [BillingErrorCode, readonly string[]])[] = [
   ['user-cancelled', ['user-cancelled', 'user-cancel', 'cancelled']],
   ['already-owned', ['already-owned', 'item-already-owned', 'duplicate-purchase']],
-  ['deferred', ['deferred-payment', 'pending', 'purchase-deferred']],
+  ['deferred', ['deferred-payment', 'pending', 'purchase-deferred', 'payment-pending']],
   [
     'unavailable',
     [

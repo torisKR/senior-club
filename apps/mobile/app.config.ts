@@ -1,12 +1,27 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
-import { AndroidConfig, withAndroidManifest, withDangerousMod } from 'expo/config-plugins';
+import {
+  AndroidConfig, withAndroidManifest, withDangerousMod, withStaticPlugin, type ConfigPlugin, type ExportedConfig,
+} from 'expo/config-plugins';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import {
+  IOS_DEVELOPMENT_BUNDLE_ID, IOS_TEST_APP_ID, validateIOSRelease,
+} from './scripts/ios-release-environment.cjs';
+import iosSkAdNetworkItems from './scripts/ios-skadnetwork-ids.json';
 
 const GOOGLE_ANDROID_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
 const PRODUCTION_ADMOB_ANDROID_APP_ID = 'ca-app-pub-3004906966180197~9575830978';
 const ADMOB_APP_ID = /^ca-app-pub-\d{16}~\d{10}$/;
 const WORK_DATABASE_KEEP_RULE = '-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }';
+
+const withAndroidFirebase: ConfigPlugin = (config) => {
+  // RNFirebase's public plugin adds FirebaseApp.configure() to iOS even
+  // without an iOS Firebase project. Preserve only its Android mods.
+  const iosMods = { ...(config as ExportedConfig).mods?.ios };
+  const next = withStaticPlugin(config, { plugin: '@react-native-firebase/app' }) as ExportedConfig;
+  const androidOnly: ExportedConfig = { ...next, mods: { ...next.mods, ios: iosMods } };
+  return androidOnly;
+};
 
 // Room creates this generated database through reflection during Android startup.
 const withWorkDatabaseKeepRule = (config: ExpoConfig) => withDangerousMod(config, ['android', async (mod) => {
@@ -66,6 +81,9 @@ function googleServicesFile(): string | undefined {
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const servicesFile = googleServicesFile();
+  const iosRelease = process.env.SENIOR_CLUB_IOS_RELEASE === '1'
+    ? validateIOSRelease(process.env)
+    : undefined;
   const versionCode = process.env.ANDROID_VERSION_CODE;
   if (versionCode !== undefined && (!/^[1-9][0-9]*$/.test(versionCode) || Number(versionCode) > 2100000000)) {
     throw new Error('ANDROID_VERSION_CODE must be a positive Android version code.');
@@ -73,6 +91,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   return {
     ...config,
+    ios: {
+      ...config.ios,
+      bundleIdentifier: iosRelease?.bundleId ?? IOS_DEVELOPMENT_BUNDLE_ID,
+    },
     android: {
       ...config.android,
       ...(versionCode ? { versionCode: Number(versionCode) } : {}),
@@ -83,12 +105,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       withBillingSafeActivity,
       withOptionalPortraitScreen,
       withWorkDatabaseKeepRule,
-      '@react-native-firebase/app',
+      // Firebase is intentionally not configured on iOS for the first launch.
+      withAndroidFirebase,
       'expo-iap',
       [
         'react-native-google-mobile-ads',
         {
           androidAppId: configuredAndroidAppId(),
+          iosAppId: iosRelease?.appId ?? IOS_TEST_APP_ID,
+          skAdNetworkItems: iosSkAdNetworkItems,
           delayAppMeasurementInit: true,
         },
       ],

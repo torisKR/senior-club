@@ -57,6 +57,111 @@ class ReleaseTest(unittest.TestCase):
                     r.main('upload')
             play.assert_not_called()
 
+    def test_signed_no_submit_uses_source_version_without_play(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(r, 'Play') as play:
+            output = Path(directory, 'github-env')
+            with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '1', 'SUBMIT_TO_PLAY': 'false',
+                                         'GITHUB_ENV': str(output)}, clear=True):
+                r.main('allocate')
+            app_code = json.loads(Path('app.json').read_text())['expo']['android']['versionCode']
+            self.assertEqual(output.read_text(), f'ANDROID_VERSION_CODE={app_code}\n')
+            play.assert_not_called()
+
+    def test_current_track_is_retained_or_refused_before_any_change(self):
+        sha_name = r.release_name('a' * 40)
+        self.assertEqual(sha_name, 'sc-' + 'a' * 40)
+        self.assertLessEqual(len(sha_name), 50)
+        current = {'name': 'v10', 'status': 'completed', 'versionCodes': ['10'],
+                   'releaseNotes': [{'language': 'ko-KR', 'text': 'Existing'}]}
+        self.assertEqual(r.preserved_releases([current], 'production', '10', sha_name), [current])
+        self.assertEqual(r.preserved_releases([current], 'internal', '', sha_name), [current])
+        for releases, baseline in [
+            ([dict(current, status=s) for s in ('draft', 'inProgress', 'halted')], '10'),
+            ([dict(current, name=sha_name)], '10'), ([current], '11'),
+            ([current, dict(current, versionCodes=['11'])], '10'),
+            ([dict(current, versionCodes=['9', '10'])], '10'), ([], '10'),
+        ]:
+            with self.subTest(releases=releases, baseline=baseline), self.assertRaisesRegex(
+                    ValueError, 'RECONCILE_PLAY'):
+                r.preserved_releases(releases, 'production', baseline, sha_name)
+
+    def test_upload_preserves_draft_baseline_verifies_readback_and_retains_unknown_commit(self):
+        current = {'name': 'v10', 'status': 'completed', 'versionCodes': ['10'],
+                   'releaseNotes': [{'language': 'ko-KR', 'text': 'Existing'}]}
+        aab = b'fixture verified AAB'
+        digest = hashlib.sha256(aab).hexdigest()
+        sha = 'a' * 40
+
+        class PlayFixture:
+            def __init__(self, fail_commit, initial, bad_readback=False):
+                self.fail_commit = fail_commit
+                self.bad_readback = bad_readback
+                self.initial = initial
+                self.staged = initial
+                self.paths = []
+                self.edits = 0
+
+            def request(self, method, url, data=None, content_type='application/json'):
+                self.paths.append((method, url))
+                if url.endswith('/edits'):
+                    self.edits += 1
+                    return {'id': str(self.edits)}
+                if url.endswith(':commit') and self.fail_commit:
+                    raise TimeoutError()
+                if '/bundles?uploadType=media' in url:
+                    self_test.assertEqual(data, aab)
+                    return {'versionCode': 100, 'sha256': digest}
+                if method == 'PUT':
+                    self.staged = data['releases']
+                return {}
+
+            def codes(self, edit):
+                return [10]
+
+            def track(self, edit, track):
+                if edit == '2' and self.bad_readback:
+                    return self.initial
+                return self.staged
+
+        self_test = self
+        for status, scenario in [('draft', 'success'), ('completed', 'success'),
+                                 ('completed', 'timeout'), ('completed', 'changed-track'),
+                                 ('completed', 'bad-readback')]:
+            with self.subTest(status=status, scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'app-release.aab').write_bytes(aab)
+                (root / 'validated-build.json').write_text(json.dumps(
+                    {'sha256': digest, 'commit': sha, 'runId': '22', 'versionCode': 100}))
+                proof = root / 'issuer.json'
+                proof.write_text(json.dumps({'productionBaselineVersionCode': '10',
+                                             'productionIntent': status, 'headSha': sha}))
+                env = {'GITHUB_RUN_ATTEMPT': '1', 'SUBMIT_TO_PLAY': 'true', 'PLAY_TRACK': 'production',
+                       'PLAY_STATUS': status, 'GITHUB_SHA': sha, 'GITHUB_RUN_ID': '22',
+                       'SCREENSHOT_EVIDENCE_RUN_ID': '33', 'ANDROID_VERSION_CODE': '100',
+                       'VERIFIED_SCREENSHOT_PROVENANCE': str(proof), 'EVIDENCE_DIR': directory}
+                initial = [dict(current, status='inProgress')] if scenario == 'changed-track' else [current]
+                play = PlayFixture(scenario == 'timeout', initial, scenario == 'bad-readback')
+                with patch.dict(os.environ, env, clear=True), patch.object(r, 'Play', return_value=play), \
+                        patch.object(r, 'validate'), patch.object(r, 'recheck_source') as recheck:
+                    r.main('intent')
+                    if scenario == 'timeout':
+                        with self.assertRaises(TimeoutError):
+                            r.main('upload')
+                        self.assertEqual(play.edits, 1)
+                        self.assertNotIn(('DELETE', r.API + '/edits/1'), play.paths)
+                    elif scenario in ('changed-track', 'bad-readback'):
+                        with self.assertRaisesRegex(ValueError, 'RECONCILE_PLAY'):
+                            r.main('upload')
+                        if scenario == 'changed-track':
+                            self.assertFalse(any('uploadType' in url for _, url in play.paths))
+                    else:
+                        r.main('upload')
+                        self.assertEqual(recheck.call_count, 2)
+                        self.assertEqual(play.staged[:-1], [current] if status == 'draft' else [])
+                        self.assertEqual(play.staged[-1]['name'], r.release_name(sha))
+                    self.assertTrue((root / 'upload-intent.json').exists())
+                    self.assertEqual((root / 'play-release.json').exists(), scenario == 'success')
+
     def test_changed_artifact_is_rejected_before_network(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, 'app-release.aab').write_bytes(b'changed fixture')

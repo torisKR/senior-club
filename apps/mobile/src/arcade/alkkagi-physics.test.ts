@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createInitialAlkkagiStones, type AlkkagiStone } from './arcade-logic';
 import {
-  ALKKAGI_ASSIST_DEG, ALKKAGI_MAX_PULL, ALKKAGI_MAX_SPEED, ALKKAGI_MIN_PULL, ALKKAGI_RADIUS, assistAim, predictFirstHit, pullPower,
+  ALKKAGI_ASSIST_DEG, ALKKAGI_MAX_PULL, ALKKAGI_MAX_SPEED, ALKKAGI_MIN_PULL, ALKKAGI_RADIUS, assistAim, predictFirstHit, previewAlkkagiAim, pullPower,
   shotFromPull, shotToward, simulateAlkkagiShot,
 } from './alkkagi-physics';
 
@@ -130,5 +130,21 @@ describe('alkkagi physics', () => {
     expect(Math.hypot(shot.vx, shot.vy)).toBeCloseTo(ALKKAGI_MAX_SPEED);
     expect(shot.vx / shot.vy).toBeCloseTo(30 / -40);
     expect(shot.stoneId).toBe('p1');
+  });
+
+  it('stops the aim guide at the first reachable contact or the real stopping point', () => {
+    const shooter = stone('p1', 50, 80);
+    const target = stone('a1', 50, 20);
+    const stones = [shooter, target];
+    const weak = shotToward(shooter, target, 0.6);
+    const short = previewAlkkagiAim(stones, shooter, weak)!;
+    expect(short.hit).toBeNull();
+    expect(short.leavesBoard).toBe(false);
+    const stopped = simulateAlkkagiShot(stones, weak).stones[0];
+    expect(shooter.y - short.length).toBeCloseTo(stopped.y, 1);
+    expect(previewAlkkagiAim(stones, shooter, shotToward(shooter, target, 0.8))?.hit?.targetId).toBe('a1');
+    expect(previewAlkkagiAim(stones, shooter, { stoneId: 'p1', vx: 0, vy: 105 })).toMatchObject({
+      length: 20, hit: null, leavesBoard: true,
+    });
   });
 });

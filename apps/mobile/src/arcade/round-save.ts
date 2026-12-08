@@ -32,6 +32,8 @@ export interface TileRound {
   storyAttemptId?: string;
 }
 
+export const MAX_SACHEONSEONG_STAGE = 10000;
+
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const numberIn = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const integerIn = (value: unknown, min: number, max: number): value is number => numberIn(value, min, max) && Number.isInteger(value);
@@ -69,7 +71,7 @@ export function isTileRound(value: unknown): value is TileRound {
   const motifs = new Set(SACHEONSEONG_MOTIFS.map((motif) => motif.id));
   return value.board.every((row: unknown, r: number) => Array.isArray(row) && row.length === 6 && row.every((cell: unknown, c: number) =>
     record(cell) && cell.row === r && cell.col === c && (cell.motifId === null || (typeof cell.motifId === 'string' && motifs.has(cell.motifId)))))
-    && integerIn(value.stageNum, 1, 10000) && integerIn(value.combo, 0, 12) && integerIn(value.maxCombo, 0, 12)
+    && integerIn(value.stageNum, 1, MAX_SACHEONSEONG_STAGE) && integerIn(value.combo, 0, 12) && integerIn(value.maxCombo, 0, 12)
     && typeof value.statusMessage === 'string' && validAttemptId(value.storyAttemptId);
 }
 

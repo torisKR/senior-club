@@ -11,6 +11,8 @@ export interface AlkkagiTurn {
   /** 내 튕기기 → 잠깐 멈춤 → 상대 튕기기를 이어 붙인 재생 프레임 */
   frames: AlkkagiStone[][];
   hits: AlkkagiHit[];
+  /** 내 돌이 처음 멈췄을 때의 재생 프레임. */
+  playerRestFrame: number;
   /** 상대가 튕기기 시작하는 프레임. 상대가 두지 않았으면 null */
   aiStartFrame: number | null;
   aiShooterId: string | null;
@@ -49,6 +51,7 @@ export function resolveAlkkagiTurn(
     knockedOutByMe,
     lostByMe: ownedBy(mine.knockedOut, 'p'),
     doubleKnockout: knockedOutByMe.length >= 2,
+    playerRestFrame: mine.frames.length - 1,
   };
   const afterMine = judge(mine.stones);
   const reply = afterMine !== 'continue' ? null

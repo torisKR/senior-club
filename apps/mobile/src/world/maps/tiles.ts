@@ -16,7 +16,7 @@ export const LEGEND: Record<string, TileInfo> = {
   '.': { type: 'grass', name: '푸른 잔디' },
   B: { type: 'grass', name: '푸른 잔디' },
   '=': { type: 'path', name: '마을 돌담길' },
-  d: { type: 'path', name: '모래밭' },
+  d: { type: 'path', name: '모래밭', variant: 'sand' },
   '~': { type: 'water', name: '물가' },
   K: { type: 'dock', name: '선착장' },
   S: { type: 'bridge', name: '돌다리' },
@@ -55,9 +55,6 @@ export const LEGEND: Record<string, TileInfo> = {
 
 /** 걸을 수 있는 바닥 */
 const WALKABLE = new Set<VillageTile['type']>(['grass', 'path', 'dock', 'bridge', 'forest', 'flowerfield']);
-
-/** 물 글자: 연못·강·바다(~)와 계곡물(r) */
-export const isWaterSymbol = (symbol: string | undefined) => symbol === '~' || symbol === 'r';
 
 export const mapWidth = (map: MapDef) => map.layout[0]?.length ?? 0;
 export const mapHeight = (map: MapDef) => map.layout.length;

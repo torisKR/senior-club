@@ -2,7 +2,8 @@ import React from 'react';
 
 import type { BillingPort, TokenStore } from './billing-port';
 import { COSMETIC_PRODUCTS, type CosmeticProductId } from './cosmetic-products';
-import { purchaseNonConsumable, restoreNonConsumable, syncEntitlement, type PurchaseOutcome } from './remove-ads';
+import { purchaseNonConsumable, restoreNonConsumable, syncEntitlementStatus, type PurchaseOutcome } from './remove-ads';
+import { createBillingOperations } from './billing-operations';
 import { useBillingReconciliation } from './use-billing-reconciliation';
 
 export type CosmeticState = { owned: boolean; ready: boolean; price: string | null; priceLoaded: boolean };
@@ -41,7 +42,6 @@ export function CosmeticBillingProvider({
   syncPurchase?: () => Promise<void>;
 }>): React.ReactElement {
   const [items, setItems] = React.useState<CosmeticStates>(emptyStates);
-  const busy = React.useRef(false);
   const mounted = React.useRef(false);
 
   const update = React.useCallback((id: CosmeticProductId, patch: Partial<CosmeticState>) => {
@@ -54,63 +54,62 @@ export function CosmeticBillingProvider({
     void billing.productPrice(id).catch(() => null).then((price) => update(id, { price, priceLoaded: true }));
   }, [billing, update]);
 
-  const refresh = React.useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      await Promise.all(COSMETIC_PRODUCTS.map(async ({ id }) => {
-        const owned = await syncEntitlement({ billing, tokens: stores[id] }, id);
-        update(id, { owned, ready: true });
-      }));
-    } finally {
-      busy.current = false;
-    }
-  }, [billing, stores, update]);
+  const reconcile = React.useCallback(async (isCurrent: () => boolean) => {
+    const results = await Promise.all(COSMETIC_PRODUCTS.map(async ({ id }) => ({
+      id, ...await syncEntitlementStatus({ billing, tokens: stores[id] }, id),
+    })));
+    if (!isCurrent()) return;
+    setItems((current) => {
+      const next = { ...current };
+      for (const { id, owned, verifiedAbsent } of results) {
+        next[id] = { ...current[id], owned: owned || (!verifiedAbsent && current[id].owned), ready: true };
+      }
+      return next;
+    });
+  }, [billing, stores]);
+  const [operations] = React.useState(createBillingOperations);
 
   React.useEffect(() => {
     mounted.current = true;
-    void refresh();
+    operations.start(reconcile);
+    void operations.refresh();
     for (const { id } of COSMETIC_PRODUCTS) retryPrice(id);
-    return () => { mounted.current = false; };
-  }, [refresh, retryPrice]);
-  useBillingReconciliation(refresh, billing);
+    return () => {
+      mounted.current = false;
+      operations.stop();
+    };
+  }, [operations, reconcile, retryPrice]);
+  useBillingReconciliation(operations.refresh, billing);
 
   const buy = React.useCallback(async (id: CosmeticProductId): Promise<PurchaseOutcome> => {
-    if (busy.current || !items[id].ready || !items[id].price) {
+    if (!items[id].ready || !items[id].price) {
       return { status: 'failed', code: 'retryable', retryable: true };
     }
-    busy.current = true;
-    try {
+    return operations.run<PurchaseOutcome>(async (isCurrent) => {
       const result = await purchaseNonConsumable({ billing, tokens: stores[id] }, id);
       if (result.status === 'owned') {
-        update(id, { owned: true });
+        if (isCurrent()) update(id, { owned: true });
         void syncPurchase?.().catch(() => undefined);
       }
       return result;
-    } finally {
-      busy.current = false;
-    }
-  }, [billing, stores, items, syncPurchase, update]);
+    }, { status: 'failed', code: 'retryable', retryable: true });
+  }, [billing, stores, items, operations, syncPurchase, update]);
 
-  const restore = React.useCallback(async () => {
-    if (busy.current) return { restored: 0, failed: COSMETIC_PRODUCTS.length };
-    busy.current = true;
+  const restore = React.useCallback(() => operations.run(async (isCurrent) => {
+    try { await billing.syncForRestore?.(); }
+    catch { return { restored: 0, failed: COSMETIC_PRODUCTS.length }; }
     let restored = 0;
     let failed = 0;
-    try {
-      for (const { id } of COSMETIC_PRODUCTS) {
-        const result = await restoreNonConsumable({ billing, tokens: stores[id] }, id);
-        if (result.status === 'failed') { failed += 1; continue; }
-        const owned = result.status === 'owned';
-        if (owned) restored += 1;
-        update(id, { owned, ready: true });
-      }
-      if (restored) void syncPurchase?.().catch(() => undefined);
-      return { restored, failed };
-    } finally {
-      busy.current = false;
+    for (const { id } of COSMETIC_PRODUCTS) {
+      const result = await restoreNonConsumable({ billing, tokens: stores[id] }, id);
+      if (result.status === 'failed') { failed += 1; continue; }
+      const owned = result.status === 'owned';
+      if (owned) restored += 1;
+      if (isCurrent()) update(id, { owned, ready: true });
     }
-  }, [billing, stores, syncPurchase, update]);
+    if (restored) void syncPurchase?.().catch(() => undefined);
+    return { restored, failed };
+  }, { restored: 0, failed: COSMETIC_PRODUCTS.length }), [billing, stores, operations, syncPurchase, update]);
 
   const value = React.useMemo(() => ({ items, buy, restore, retryPrice }), [items, buy, restore, retryPrice]);
   return <CosmeticBillingContext.Provider value={value}>{children}</CosmeticBillingContext.Provider>;

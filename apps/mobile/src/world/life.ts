@@ -23,14 +23,18 @@ export interface GardenPlot {
   waterBonusMs: number;
 }
 
-export type FishId = 'minnow' | 'crucian' | 'carp' | 'catfish' | 'mandarin' | 'golden';
-export const FISH: readonly { id: FishId; name: string; weight: number; acorns: number }[] = [
-  { id: 'minnow', name: '피라미', weight: 35, acorns: 5 },
-  { id: 'crucian', name: '붕어', weight: 28, acorns: 10 },
-  { id: 'carp', name: '잉어', weight: 18, acorns: 20 },
-  { id: 'catfish', name: '메기', weight: 10, acorns: 30 },
-  { id: 'mandarin', name: '쏘가리', weight: 7, acorns: 45 },
-  { id: 'golden', name: '황금 잉어', weight: 2, acorns: 150 },
+export const FISHING_WATER_NAMES = { pond: '청솔 연못과 강', stream: '산골 계곡', sea: '바닷가' } as const;
+export type FishingWater = keyof typeof FISHING_WATER_NAMES;
+export type FishId = 'minnow' | 'crucian' | 'carp' | 'catfish' | 'mandarin' | 'golden' | 'goby' | 'rockfish';
+export const FISH: readonly { id: FishId; name: string; weight: number; acorns: number; waters: readonly FishingWater[] }[] = [
+  { id: 'minnow', name: '피라미', weight: 35, acorns: 5, waters: ['pond', 'stream'] },
+  { id: 'crucian', name: '붕어', weight: 28, acorns: 10, waters: ['pond'] },
+  { id: 'carp', name: '잉어', weight: 18, acorns: 20, waters: ['pond'] },
+  { id: 'catfish', name: '메기', weight: 10, acorns: 30, waters: ['pond', 'stream'] },
+  { id: 'mandarin', name: '쏘가리', weight: 7, acorns: 45, waters: ['stream'] },
+  { id: 'golden', name: '황금 잉어', weight: 2, acorns: 150, waters: ['pond'] },
+  { id: 'goby', name: '망둑어', weight: 35, acorns: 9, waters: ['sea'] },
+  { id: 'rockfish', name: '볼락', weight: 10, acorns: 27, waters: ['sea'] },
 ];
 export const FISH_BITE_MIN_MS = 2000;
 export const FISH_BITE_MAX_MS = 6000;
@@ -178,6 +182,14 @@ export function cropRemainingMs(plot: GardenPlot, nowMs: number): number {
   return Math.max(0, CROPS[plot.cropId].growMs - (Math.max(0, nowMs - plot.plantedAtMs) + plot.waterBonusMs));
 }
 
+export function formatCropTime(ms: number): string {
+  const minutes = Math.ceil(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (!hours) return `${minutes}분`;
+  return remainder ? `${hours}시간 ${remainder}분` : `${hours}시간`;
+}
+
 const replacePlot = (life: LifeState, index: number, plot: GardenPlot): LifeState => ({
   ...life,
   garden: life.garden.map((current, i) => (i === index ? plot : current)),
@@ -204,15 +216,20 @@ export function harvestPlot(life: LifeState, index: number, nowMs: number): { li
 
 // ── 낚시 ──────────────────────────────────────────────
 
-/** rand ∈ [0,1) 로 무게에 따라 물고기를 고릅니다. */
-export function rollFish(rand: number): (typeof FISH)[number] {
-  const total = FISH.reduce((sum, fish) => sum + fish.weight, 0);
+export function fishInWater(water: FishingWater) {
+  return FISH.filter((fish) => fish.waters.includes(water));
+}
+
+/** rand ∈ [0,1) 로 해당 낚시터 물고기를 무게에 따라 고릅니다. */
+export function rollFish(rand: number, water: FishingWater = 'pond'): (typeof FISH)[number] {
+  const localFish = fishInWater(water);
+  const total = localFish.reduce((sum, fish) => sum + fish.weight, 0);
   let point = Math.min(Math.max(rand, 0), 0.999999) * total;
-  for (const fish of FISH) {
+  for (const fish of localFish) {
     if (point < fish.weight) return fish;
     point -= fish.weight;
   }
-  return FISH[0];
+  return localFish[0];
 }
 
 export function rollBiteDelayMs(rand: number): number {

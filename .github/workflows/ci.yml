@@ -45,12 +45,13 @@ jobs:
       - name: Verify security dependency compatibility
         run: node --test scripts/security-dependency-compatibility.test.mjs
 
-      - name: Check Android app
+      - name: Check mobile app and export Android and iOS bundles
         run: |
           pnpm --filter mobile lint
           pnpm --filter mobile typecheck
           pnpm --filter mobile test
           pnpm --filter mobile exec expo export --platform android --output-dir /tmp/senior-club-android-export
+          pnpm --filter mobile exec expo export --platform ios --output-dir /tmp/senior-club-ios-export
 
       - name: Check release validators
         run: |

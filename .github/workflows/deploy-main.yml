@@ -6,25 +6,32 @@ on:
   workflow_dispatch:
     inputs:
       screenshot_evidence_run_id:
-        description: Optional reviewed screenshot issuer run at this exact main SHA; enables Android candidate build
+        description: Optional reviewed issuer run for a signed, no-submit AAB on this main SHA
         required: false
         default: ''
         type: string
+  workflow_run:
+    workflows: [Android Play reviewed screenshot evidence]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: deploy-main
-  cancel-in-progress: false
-
 jobs:
   quality:
     name: Validate before deploying
+    if: ${{ github.repository == 'torisKR/senior-club' && github.ref == 'refs/heads/main' && github.event_name != 'workflow_run' && github.run_attempt == 1 }}
     uses: ./.github/workflows/ci.yml
 
+  qa:
+    name: Build exact-SHA capture APK (no Play access)
+    needs: [quality]
+    if: ${{ github.event_name == 'push' }}
+    uses: ./.github/workflows/android-play-qa.yml
+
   android:
-    name: Play production workflow
+    name: Build a signed AAB without Play access
     needs: [quality]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.screenshot_evidence_run_id != '' && needs.quality.result == 'success' }}
     permissions:
@@ -34,6 +41,43 @@ jobs:
     with:
       screenshot_evidence_run_id: ${{ inputs.screenshot_evidence_run_id }}
       binary_update: true
-      # Build the Android candidate only with reviewed evidence at this source SHA.
       submit_to_play: false
-    secrets: inherit
+
+  authorize:
+    name: Authorize exact-main resume without Play credentials
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.repository == 'torisKR/senior-club' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      issuer_run_id: ${{ steps.resume.outputs.issuer_run_id }}
+      ci_run_id: ${{ steps.resume.outputs.ci_run_id }}
+      baseline: ${{ steps.resume.outputs.baseline }}
+    steps:
+      - name: Check out trusted default-branch event SHA only
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify issuer event, CI result and live production approval
+        id: resume
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SCREENSHOT_EVIDENCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 -B .github/scripts/authorize-play-resume.py authorize
+
+  resume:
+    name: Resume approved signed production release
+    needs: [authorize]
+    if: ${{ needs.authorize.outputs.baseline != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/android-play-production.yml
+    with:
+      screenshot_evidence_run_id: ${{ needs.authorize.outputs.issuer_run_id }}
+      ci_run_id: ${{ needs.authorize.outputs.ci_run_id }}
+      binary_update: true
+      submit_to_play: true

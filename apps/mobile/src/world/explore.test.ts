@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEX, FORAGE, forageSpawns, PHOTO_SPOTS, photoSpotAt } from './explore';
-import { createLife, gainItem, hasDiscovered, isForaged, markForaged, normalizeLife, takePhoto } from './life';
+import { CROP_IDS, FISH, createLife, gainItem, hasDiscovered, isForaged, markForaged, normalizeLife, takePhoto } from './life';
 import { getMap, regionName } from './maps';
 import { isWalkable, tileAt } from './maps/tiles';
 
@@ -52,7 +52,7 @@ describe('new map finds and photo spots', () => {
       for (const spot of spots) expect(seen.has(`${spot.x},${spot.y}`), spot.id).toBe(true);
     }
     expect(new Set(PHOTO_SPOTS.map((spot) => spot.id)).size).toBe(PHOTO_SPOTS.length);
-    expect(DEX).toHaveLength(6 + 3 + 8);
+    expect(DEX).toHaveLength(FISH.length + CROP_IDS.length + Object.keys(FORAGE).length);
   });
 
   it('keeps an old album and bag when new photo spots are added', () => {
@@ -106,21 +106,25 @@ describe('forageSpawns', () => {
     }
   });
 
-  it('places reachable pebbles on the beach and keeps their positions stable for the day', () => {
+  it('places reachable shells and pebbles on the beach and keeps their positions stable for the day', () => {
     const map = getMap('seaside');
     const seen = reachable(map);
+    const finds = new Set<string>();
     for (let day = 1; day <= 30; day += 1) {
       const date = `2026-11-${String(day).padStart(2, '0')}`;
       const spawns = forageSpawns(map, date);
       expect(spawns).toHaveLength(6);
       expect(forageSpawns(map, date)).toEqual(spawns);
       expect(new Set(spawns.map((spawn) => spawn.key)).size).toBe(6);
+      expect(spawns.some((spawn) => spawn.itemId === 'scallop_shell')).toBe(true);
       for (const spawn of spawns) {
-        expect(spawn.itemId).toBe('pebble');
+        finds.add(spawn.itemId);
         expect(map.layout[spawn.y][spawn.x]).toBe('d');
         expect(seen.has(spawn.key), spawn.key).toBe(true);
       }
     }
+    expect(finds).toEqual(new Set(['pebble', 'scallop_shell', 'turban_shell']));
+    expect(DEX.find((entry) => entry.id === 'turban_shell')?.hint).toBe('바닷가 모래밭에서 줍기');
   });
 });
 
@@ -179,6 +183,17 @@ describe('bag, dex and album', () => {
 
   it('lists fish, crops and forage in the dex without duplicates', () => {
     expect(new Set(DEX.map((e) => e.id)).size).toBe(DEX.length);
-    expect(DEX).toHaveLength(6 + 3 + 8);
+    expect(DEX.filter(({ kind }) => kind === 'fish').map(({ id }) => id)).toEqual(FISH.map(({ id }) => id));
+    expect(DEX.filter(({ kind }) => kind === 'crop').map(({ id }) => id)).toEqual(CROP_IDS);
+    expect(DEX.filter(({ kind }) => kind === 'forage').map(({ id }) => id)).toEqual(Object.keys(FORAGE));
+    expect(DEX).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'goby', kind: 'fish' }),
+      expect.objectContaining({ id: 'rockfish', kind: 'fish' }),
+      expect.objectContaining({ id: 'scallop_shell', kind: 'forage' }),
+      expect.objectContaining({ id: 'turban_shell', kind: 'forage' }),
+    ]));
+    const previous = normalizeLife({ fishLog: { minnow: 2 }, items: { clover: 1 } });
+    expect(previous.fishLog).toEqual({ minnow: 2 });
+    expect(previous.items).toEqual({ clover: 1 });
   });
 });

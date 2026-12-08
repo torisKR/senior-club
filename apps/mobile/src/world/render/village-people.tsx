@@ -100,13 +100,16 @@ const NpcSprite = React.memo(function NpcSprite({
 /**
  * 지도의 NPC들과 동행 산책. 동행 NPC는 주인공이 지나온 칸을 한 칸 뒤에서 따라옵니다(경로 탐색 없이).
  */
-export const VillagePeople = React.memo(function VillagePeople({ map, chunks, active }: { map: MapDef; chunks: readonly { cx: number; cy: number }[]; active: boolean }) {
+export const VillagePeople = React.memo(function VillagePeople({ map, chunks, active, quiet }: {
+  map: MapDef; chunks: readonly { cx: number; cy: number }[]; active: boolean; quiet: boolean;
+}) {
   const { state } = useRpg();
   const reduceMotion = useReduceMotion();
   const staticMotion = active ? reduceMotion : true;
   return <>
     <StaticVillagePeople map={map} chunks={chunks} companionId={state.companionId} reduceMotion={staticMotion} />
-    {state.companionId ? <CompanionFollower key={`${map.id}-${state.companionId}`} map={map} npcId={state.companionId} playerPos={state.playerPos} reduceMotion={staticMotion} /> : null}
+    {state.companionId ? <CompanionFollower key={`${map.id}-${state.companionId}`} map={map} npcId={state.companionId} playerPos={state.playerPos}
+      reduceMotion={staticMotion} quiet={quiet} /> : null}
   </>;
 });
 
@@ -125,7 +128,9 @@ const StaticVillagePeople = React.memo(function StaticVillagePeople({ map, chunk
   );
 });
 
-function CompanionFollower({ map, npcId, playerPos, reduceMotion }: { map: MapDef; npcId: NpcId; playerPos: { x: number; y: number }; reduceMotion: boolean | null }) {
+function CompanionFollower({ map, npcId, playerPos, reduceMotion, quiet }: {
+  map: MapDef; npcId: NpcId; playerPos: { x: number; y: number }; reduceMotion: boolean | null; quiet: boolean;
+}) {
   const lastPlayerPos = useRef(playerPos);
   const [companionPos, setCompanionPos] = useState(() => {
     const npc = map.npcs.find((person) => person.id === npcId);
@@ -161,7 +166,7 @@ function CompanionFollower({ map, npcId, playerPos, reduceMotion }: { map: MapDe
     if (bubbleTimer.current) clearTimeout(bubbleTimer.current);
   }, []);
 
-  return <NpcSprite npcId={npcId} x={companionPos.x} y={companionPos.y} delayMs={0} reduceMotion={reduceMotion} follows bubble={walkLine ?? undefined} />;
+  return <NpcSprite npcId={npcId} x={companionPos.x} y={companionPos.y} delayMs={0} reduceMotion={reduceMotion} follows bubble={quiet ? undefined : walkLine ?? undefined} />;
 }
 
 const styles = StyleSheet.create({

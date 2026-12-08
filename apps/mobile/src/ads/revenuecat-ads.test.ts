@@ -1,5 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import { adDisplayed, adFailedToLoad, adLoaded, adOpened, adPaid } from './revenuecat-ads';
+
 const mock = vi.hoisted(() => ({
   tracker: {
     trackAdLoaded: vi.fn(async () => undefined),
@@ -15,8 +17,6 @@ vi.mock('@/billing/revenuecat', () => ({
   withRevenueCat: async (action: (sdk: unknown) => Promise<unknown>) =>
     action(mock.sdkAvailable ? { adTracker: mock.tracker } : null),
 }));
-
-import { adDisplayed, adFailedToLoad, adLoaded, adOpened, adPaid } from './revenuecat-ads';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 

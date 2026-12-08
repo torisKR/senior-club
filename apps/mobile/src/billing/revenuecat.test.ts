@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   platform: { OS: 'android' }, constants: { executionEnvironment: 'bare' },
@@ -13,7 +13,9 @@ vi.mock('react-native-purchases', () => ({ default: mocks.sdk,
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
   mocks.platform.OS = 'android'; mocks.constants.executionEnvironment = 'bare';
+  vi.stubEnv('EXPO_PUBLIC_REVENUECAT_IOS_KEY', '');
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe('RevenueCat observer without an app account', () => {
   it('configures once for concurrent requests and leaves identity to the SDK', async () => {
@@ -34,6 +36,20 @@ describe('RevenueCat observer without an app account', () => {
     const { withRevenueCat } = await import('./revenuecat');
     await withRevenueCat(async (sdk) => { expect(sdk).toBeNull(); });
     expect(mocks.sdk.configure).not.toHaveBeenCalled();
+  });
+
+  it('observes StoreKit 2 only with an Apple SDK key', async () => {
+    mocks.platform.OS = 'ios';
+    vi.stubEnv('EXPO_PUBLIC_REVENUECAT_IOS_KEY', 'goog_FixtureKey');
+    const { withRevenueCat } = await import('./revenuecat');
+    await withRevenueCat(async (sdk) => { expect(sdk).toBeNull(); });
+    vi.stubEnv('EXPO_PUBLIC_REVENUECAT_IOS_KEY', 'appl_FixtureKey');
+    await withRevenueCat(async (sdk) => { expect(sdk).toBe(mocks.sdk); });
+    expect(mocks.sdk.configure).toHaveBeenCalledExactlyOnceWith({
+      apiKey: 'appl_FixtureKey',
+      purchasesAreCompletedBy: { type: 'MY_APP', storeKitVersion: 'STOREKIT_2' },
+      automaticDeviceIdentifierCollectionEnabled: false,
+    });
   });
 
   it('blocks Expo Go before SDK work', async () => {

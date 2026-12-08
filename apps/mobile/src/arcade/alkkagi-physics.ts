@@ -158,7 +158,7 @@ export interface AlkkagiFirstHit {
 }
 
 /** 조준선 미리 보기: 이 방향으로 튕기면 처음 부딪히는 돌과 그 돌이 밀려 나갈 방향. 없으면 null. */
-export function predictFirstHit(stones: readonly AlkkagiStone[], shooter: AlkkagiStone, dirX: number, dirY: number): AlkkagiFirstHit | null {
+export function predictFirstHit(stones: readonly AlkkagiStone[], shooter: AlkkagiStone, dirX: number, dirY: number, maxTravel = Infinity): AlkkagiFirstHit | null {
   let best: (AlkkagiFirstHit & { along: number }) | null = null;
   for (const stone of stones) {
     if (!stone.alive || stone.id === shooter.id) continue;
@@ -169,7 +169,7 @@ export function predictFirstHit(stones: readonly AlkkagiStone[], shooter: Alkkag
     const reachSq = (ALKKAGI_RADIUS * 2) ** 2;
     if (along <= 0 || offSq >= reachSq) continue;
     const travel = along - Math.sqrt(reachSq - offSq);
-    if (travel < 0 || (best && travel >= best.along)) continue;
+    if (travel < 0 || travel >= maxTravel || (best && travel >= best.along)) continue;
     const x = shooter.x + dirX * travel;
     const y = shooter.y + dirY * travel;
     best = { along: travel, x, y, targetId: stone.id, targetDirX: (stone.x - x) / (ALKKAGI_RADIUS * 2), targetDirY: (stone.y - y) / (ALKKAGI_RADIUS * 2) };
@@ -177,6 +177,32 @@ export function predictFirstHit(stones: readonly AlkkagiStone[], shooter: Alkkag
   if (!best) return null;
   const { along: _along, ...hit } = best;
   return hit;
+}
+
+export interface AlkkagiAim {
+  dirX: number;
+  dirY: number;
+  length: number;
+  hit: AlkkagiFirstHit | null;
+  leavesBoard: boolean;
+}
+
+/** 다음 돌을 맞기 전까지만 미리 봅니다. 계산에는 실제 튕기기와 같은 감속을 사용합니다. */
+export function previewAlkkagiAim(stones: readonly AlkkagiStone[], shooter: AlkkagiStone, shot: AlkkagiShot): AlkkagiAim | null {
+  const speed = Math.hypot(shot.vx, shot.vy);
+  if (speed === 0) return null;
+  const dirX = shot.vx / speed;
+  const dirY = shot.vy / speed;
+  const decel = FRICTION * STEP;
+  // 매 스텝 먼저 감속한 뒤 이동하므로, 양의 속도가 남는 스텝만 합산합니다.
+  const steps = Math.ceil(speed / decel) - 1;
+  const reach = (steps * speed - decel * steps * (steps + 1) / 2) * STEP;
+  const edgeX = dirX > 0 ? (ALKKAGI_BOARD_SIZE - shooter.x) / dirX : dirX < 0 ? -shooter.x / dirX : Infinity;
+  const edgeY = dirY > 0 ? (ALKKAGI_BOARD_SIZE - shooter.y) / dirY : dirY < 0 ? -shooter.y / dirY : Infinity;
+  const edge = Math.max(0, Math.min(edgeX, edgeY));
+  const travel = Math.min(reach, edge);
+  const hit = predictFirstHit(stones, shooter, dirX, dirY, travel);
+  return { dirX, dirY, length: hit ? Math.hypot(hit.x - shooter.x, hit.y - shooter.y) : travel, hit, leavesBoard: !hit && reach > edge };
 }
 
 /** 버튼 조작: 목표 돌을 향해 힘(0~1)만큼 튕깁니다. */

@@ -4,10 +4,11 @@ import { AppState, Platform } from 'react-native';
 import { createAcknowledgementRetryBilling } from './acknowledgement-retry';
 import { BillingProvider } from './BillingProvider';
 import { createExpoIapBilling } from './expo-iap-billing';
+import { createStoreKitBilling } from './storekit-billing';
 import { createCosmeticTokenStore, createPlusTokenStore } from './plus-token-store';
 import { COSMETIC_PRODUCTS } from './cosmetic-products';
 import { CosmeticBillingProvider, type CosmeticStores } from './CosmeticBillingProvider';
-import { initializeRevenueCatObserver, syncRevenueCatPurchase } from './revenuecat-observer';
+import { initializeRevenueCatObserver, recordRevenueCatIOSPurchase, syncRevenueCatPurchase } from './revenuecat-observer';
 
 export function AppBillingProvider({
   children,
@@ -15,7 +16,9 @@ export function AppBillingProvider({
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const { billing, retry } = React.useMemo(() => {
-    const delegate = createExpoIapBilling();
+    const delegate = Platform.OS === 'ios'
+      ? createStoreKitBilling(undefined, recordRevenueCatIOSPurchase)
+      : createExpoIapBilling();
     const retry = Platform.OS === 'android' ? createAcknowledgementRetryBilling(delegate) : null;
     return { billing: retry?.billing ?? delegate, retry };
   }, []);

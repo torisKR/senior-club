@@ -10,7 +10,7 @@ import type { TokenStore } from '@/billing/billing-port';
 import { createFakeBilling, type FakeBilling } from '@/billing/fake-billing';
 
 import { HomeBannerAd } from './HomeBannerAd';
-import { GOOGLE_ANDROID_TEST_BANNER_ID } from './ids';
+import { GOOGLE_ANDROID_TEST_BANNER_ID, GOOGLE_IOS_TEST_BANNER_ID } from './ids';
 
 const native = vi.hoisted(() => ({
   focused: true,
@@ -217,11 +217,39 @@ describe('Android content banner requests and accessibility', () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it.each(['ios', 'web'])('makes no request on %s', async (platform) => {
-    native.platform.OS = platform;
+  it('makes no request on web', async () => {
+    native.platform.OS = 'web';
     await render();
     expect(native.requests).toHaveLength(0);
     expect(container.childElementCount).toBe(0);
+  });
+
+  it('uses iOS test inventory and non-personalized requests after consent and ownership resolve', async () => {
+    native.platform.OS = 'ios';
+    native.consent = false;
+    await render();
+    expect(container.childElementCount).toBe(0);
+    native.consent = true;
+    await render();
+    await layout(361);
+    expect(native.requests[0]).toMatchObject({
+      unitId: GOOGLE_IOS_TEST_BANNER_ID,
+      requestOptions: { requestNonPersonalizedAdsOnly: true },
+    });
+    await act(async () => { await billing.buy(); });
+    expect(container.childElementCount).toBe(0);
+  });
+
+  it('never falls back to Android or test inventory on an iOS release', async () => {
+    native.platform.OS = 'ios';
+    vi.stubGlobal('__DEV__', false);
+    vi.stubEnv('EXPO_PUBLIC_ADMOB_IOS_BANNER_ID', '');
+    await render();
+    expect(container.childElementCount).toBe(0);
+    vi.stubEnv('EXPO_PUBLIC_ADMOB_IOS_BANNER_ID', 'ca-app-pub-1234567890123456/1234567890');
+    await render();
+    await layout(361);
+    expect(native.requests[0].unitId).toBe('ca-app-pub-1234567890123456/1234567890');
   });
 
   it('collapses failed inventory and only retries after a new width, unit, or screen visit', async () => {

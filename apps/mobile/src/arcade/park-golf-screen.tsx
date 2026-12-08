@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { randomUUID } from 'expo-crypto';
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, Pressable, type ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { PixelRadius } from '@/components/game/pixel-theme';
 import { playSfx } from '@/audio/sound-manager';
@@ -14,8 +14,8 @@ import { useWorldActive } from '@/world/use-world-active';
 
 import { PARK_GOLF_HOLES, todayKey } from './arcade-logic';
 import { ParkGolfBoard, powerLabel } from './park-golf-board';
-import { ParkGolfControls } from './park-golf-controls';
-import { buttonShot, isParkGolfStrokeLimit, rollParkGolfShot, type ParkGolfRoll, type ParkGolfShot, type ParkGolfStepEvents, type Point } from './park-golf-physics';
+import { ParkGolfControls, ParkGolfModeControl } from './park-golf-controls';
+import { isParkGolfStrokeLimit, previewParkGolfButtons, rollParkGolfShot, type ParkGolfRoll, type ParkGolfShot, type ParkGolfStepEvents, type Point } from './park-golf-physics';
 import { useArcadeInput } from './use-arcade-input';
 import { useParkGolfRoll } from './park-golf-roll';
 import { useArcade } from './arcade-store';
@@ -23,6 +23,7 @@ import { parkGolfStars } from './round-stars';
 import { RoundStarsView } from './round-stars-view';
 import { ArcadeSaveNotice } from './arcade-save-notice';
 import { ArcadeQuickSettings } from './arcade-quick-settings';
+import { ArcadeResultSection } from './arcade-result-section';
 import { CompanionCoach } from '@/rpg/companion-coach';
 import { GAME_COACH } from '@/rpg/companion-lines';
 import { useRpg } from '@/rpg/rpg-store';
@@ -44,6 +45,12 @@ const PUTTER_NAMES = {
 } as const;
 
 const DRAG_HELP = '공 주변을 누른 채 뒤로 당겼다 놓으면 공이 굴러갑니다.';
+
+const COURSE_GUIDANCE: Readonly<Record<number, string>> = {
+  1: '입문 · 중앙으로 굴려 오른쪽 벙커를 피해 보세요.',
+  2: '보통 · 중앙 벙커를 피할 방향을 먼저 확인해 보세요.',
+  3: '도전 · 왼쪽 경사와 오른쪽 범퍼에 튕기는 경로를 살펴보세요.',
+};
 
 /** 홀인하지 못한 샷이 멈춘 뒤의 안내 문구. */
 function missNote(result: ParkGolfRoll, cupRadius: number): string {
@@ -87,7 +94,8 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   const { rolling, settle } = roller;
   const reduceMotion = useReduceMotion();
   const screenActive = useWorldActive();
-  const { mode, choose: setChosenMode, saveFailed: inputSaveFailed } = useArcadeInput('parkgolf');
+  const screenScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const { mode, choose: setChosenMode, saveFailed: inputSaveFailed, screenReader } = useArcadeInput('parkgolf');
   const placeBall = (position: Point) => {
     ballX.setValue(position.x * boardSize.current.width / 100);
     ballY.setValue(position.y * boardSize.current.height / 100);
@@ -102,6 +110,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   const [aimAngle, setAimAngle] = useState<number>(savedRound?.aimAngle ?? 0);
   const [powerStep, setPowerStep] = useState<1 | 2 | 3>(savedRound?.powerStep ?? 2);
   const [holedBanner, setHoledBanner] = useState<string | null>(savedRound?.holedBanner ?? null);
+  const [completedHere, setCompletedHere] = useState(false);
   const [lastShotNote, setLastShotNote] = useState<string>(
     savedRound?.lastShotNote ?? DRAG_HELP,
   );
@@ -111,12 +120,15 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   const roundSave = useRoundSave(storage, roundKey, loadedRound, round);
   const atLegacyCup = !story && !settling && !holedBanner && strokes > 0 && ballPos.x === hole.cup.x && ballPos.y === hole.cup.y;
   const resultBanner = holedBanner ?? (atLegacyCup ? `홀컵 골인 완료! (${strokes}타)` : null);
+  const showResult = !rolling && (settling !== null || resultBanner !== null);
+  const nextHoleIndex = (holeIndex + 1) % PARK_GOLF_HOLES.length;
   const best = story ? null : golfBest(storage, hole.holeNumber);
   const [pendingHole, setPendingHole] = useState<number | null>(null);
   const [pendingRestart, setPendingRestart] = useState(false);
 
-  const aimedShot = useMemo(() => buttonShot(hole, ballPos, aimAngle, powerStep), [hole, ballPos, aimAngle, powerStep]);
-  const preview = useMemo(() => rollParkGolfShot(hole, ballPos, aimedShot), [hole, ballPos, aimedShot]);
+  const buttonAims = useMemo(() => mode === 'button' ? previewParkGolfButtons(hole, ballPos, aimAngle) : null, [mode, hole, ballPos, aimAngle]);
+  const buttonAim = buttonAims?.[powerStep] ?? null;
+  const preview = buttonAim?.result;
   const blocked = pendingRestart || pendingHole !== null;
   // 당기는 동안에는 화면이 같이 밀리지 않도록 스크롤을 잠급니다.
   const [aiming, setAiming] = useState(false);
@@ -134,11 +146,18 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
     setAimAngle(0);
     setPowerStep(2);
     setHoledBanner(null);
+    setCompletedHere(false);
     setRecordLine(null);
     if (story) setStoryAttemptId(randomUUID());
     setPendingHole(null);
     setPendingRestart(false);
     setLastShotNote(`${nextHole.title} (PAR ${nextHole.par}) 라운딩을 시작합니다.`);
+  };
+
+  const continueFromResult = (idx: number) => {
+    if (settlementRef.current || rolling) return;
+    startHole(idx);
+    if (screenReader === false) screenScroll.current?.scrollTo({ y: 0, animated: false });
   };
 
   const selectHole = (idx: number) => {
@@ -229,11 +248,12 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
    * 끌기·버튼 두 방식 모두 같은 물리로 공을 굴립니다. 물리가 결정적이라 치는 순간 타수와
    * 멈출 자리를 저장하고(굴리는 중 앱이 꺼져도 타가 남음), 안내·보상은 공이 멈춘 뒤에 줍니다.
    */
-  const shotLocked = () => shotPending.current || rolling || blocked || settlementRef.current !== null;
-  const takeShot = (shot: ParkGolfShot) => {
+  const shotLocked = () => !screenActive || shotPending.current || rolling || blocked || settlementRef.current !== null;
+  const takeShot = (shot: ParkGolfShot, prediction?: ParkGolfRoll) => {
     if (shotLocked() || resultBanner) return;
     shotPending.current = true;
-    const result = rollParkGolfShot(hole, ballPos, shot);
+    const result = prediction ?? rollParkGolfShot(hole, ballPos, shot);
+    if (result.holed) setCompletedHere(true);
     // 홀인 직후 앱이 꺼져 공만 홀컵에 저장된 판은 타수를 더하지 않고 마무리합니다.
     const finishingSavedHoleIn = ballPos.x === hole.cup.x && ballPos.y === hole.cup.y;
     const nextStrokes = strokes + (finishingSavedHoleIn ? 0 : 1);
@@ -283,7 +303,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
   }, [advanceOnboarding]);
 
   return (
-    <Screen testID="park-golf-screen" contentContainerStyle={styles.container} scrollViewProps={{ scrollEnabled: !aiming }}>
+    <Screen testID="park-golf-screen" contentContainerStyle={styles.container} scrollRef={screenScroll} scrollViewProps={{ scrollEnabled: !aiming }}>
       <FocusedBackgroundAudio source={BGM_CLUB_LOUNGE} enabled={state.soundEnabled} />
       <ArcadeSaveNotice />
       <ArcadeQuickSettings />
@@ -329,6 +349,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
           <AppText variant="caption" style={styles.slopeText}>
             그린 상태: {hole.slope.label} · 장착 퍼터: {PUTTER_NAMES[appearance.putter]}
           </AppText>
+          <AppText variant="caption" style={styles.slopeText}>{COURSE_GUIDANCE[hole.holeNumber]}</AppText>
         </View>
         <Image
           source={AIM_SLOPE_FLOURISH}
@@ -345,7 +366,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
           onConfirm={() => startHole(pendingHole)}
         />
       ) : null}
-      {settling ? null : <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />}
+      {settling || showResult ? null : <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />}
       {story && storyAttemptId ? <StoryTrialNotice chapter={story} onLeave={onLeaveStory} canAbandon={!holedBanner} onAbandon={() => {
         recordStoryResult({ type: 'parkgolf', hole: hole.holeNumber, outcome: 'failure', chapterId: story.id, attemptId: storyAttemptId });
         startHole(holeIndex);
@@ -354,8 +375,13 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
       {/* 함께 한 판 — 박 캡틴 코치 패널 */}
       <CompanionCoach npcId={coach} mood={resultBanner && !rolling ? 'success' : 'start'} />
 
+      {!resultBanner && !settling ? (
+        <ParkGolfModeControl mode={mode} inputSaveFailed={inputSaveFailed} busy={rolling || blocked || aiming}
+          onModeChange={(next) => { triggerHaptic('light'); setChosenMode(next); }} />
+      ) : null}
       <AppText variant="caption" style={styles.previewText}>
-        {mode === 'drag' ? '당기는 동안 점선으로 굴러갈 방향의 앞부분만 보여 드립니다.' : '점선은 예상 이동 경로입니다.'} 검은 원은 홀컵, 모래색은 벙커, 갈색 선은 반사 범퍼입니다. 경사와 힘에 따라 공이 휘거나 홀컵을 지나칠 수 있어요.
+        {mode === 'drag' ? '당기면 점선으로 공이 굴러갈 방향이 보입니다.' : '점선은 예상 경로, 마름모는 공이 멈출 예상 위치입니다.'}
+        {' '}검은 원은 홀컵, 모래색은 벙커, 갈색 선은 반사 범퍼입니다.
       </AppText>
 
       {/* 2. 홀 데이터와 같은 좌표를 쓰는 그린 보드 — 당겨서 치는 곳 */}
@@ -365,9 +391,8 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
         ballX={ballX}
         ballY={ballY}
         mode={mode}
-        buttonShot={aimedShot}
-        buttonPath={preview.path}
-        canAim={!resultBanner && !rolling && !blocked && !settling}
+        buttonAim={buttonAim}
+        canAim={screenActive && !resultBanner && !rolling && !blocked && !settling}
         rolling={rolling}
         holed={Boolean(resultBanner)}
         nacrePutter={appearance.putter === 'nacre'}
@@ -381,52 +406,50 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
       />
 
       {/* 3. 홀인 축하 배너 또는 샷 상태 안내 */}
-      {settling && !rolling ? (
-        <Card style={styles.holedCard}>
-          <AppText variant="bodyStrong" accessibilityLiveRegion="polite" style={styles.recordText}>
-            {settlementFailed ? '홀인했어요. 저장을 다시 시도해 주세요.' : '홀인했어요. 기록을 저장하고 있어요.'}
-          </AppText>
-          {settlementFailed ? <SeniorButton testID="btn-parkgolf-settlement-retry" label="다시 저장" onPress={retryFreeGolf} /> : null}
-        </Card>
-      ) : resultBanner && !rolling ? (
-        <Card style={styles.holedCard}>
-          <RoundStarsView stars={parkGolfStars({ strokes, par: hole.par })} title={strokes === 1 ? '홀인원!' : '홀컵 골인!'} />
-          <View accessible accessibilityLabel={[resultBanner, recordLine].filter(Boolean).join('. ')} accessibilityLiveRegion="polite">
-            <AppText variant="sectionTitle" style={{ color: '#0E5142' }}>{resultBanner}</AppText>
-            {recordLine ? <AppText variant="bodyStrong" style={styles.recordText}>{recordLine}</AppText> : null}
-          </View>
-          <SeniorButton
-            testID="btn-parkgolf-replay-hole"
-            label="같은 홀 다시 도전하기"
-            variant={story ? 'secondary' : 'accent'}
-            onPress={() => startHole(holeIndex)}
-          />
-          {!story ? <SeniorButton
-            testID="btn-parkgolf-next-hole"
-            label="다음 홀 라운딩 이어가기 ▶"
-            variant="secondary"
-            onPress={() => startHole((holeIndex + 1) % PARK_GOLF_HOLES.length)}
-          /> : null}
-        </Card>
+      {showResult ? (
+        <ArcadeResultSection scrollRef={screenScroll} reveal={screenActive && completedHere && !aiming && screenReader === false} animated={reduceMotion === false}>
+          <Card style={styles.holedCard}>
+            {settling ? (
+              <>
+                <AppText variant="bodyStrong" accessibilityLiveRegion="polite" style={styles.recordText}>
+                  {settlementFailed ? '홀인했어요. 저장을 다시 시도해 주세요.' : '홀인했어요. 기록을 저장하고 있어요.'}
+                </AppText>
+                {settlementFailed ? <SeniorButton testID="btn-parkgolf-settlement-retry" label="다시 저장" onPress={retryFreeGolf} /> : null}
+              </>
+            ) : (
+              <>
+                <RoundStarsView stars={parkGolfStars({ strokes, par: hole.par })} title={strokes === 1 ? '홀인원!' : '홀컵 골인!'}
+                  detail={`기준 ${hole.par}타 · 내 기록 ${strokes}타`} celebrate={completedHere} />
+                <View accessible accessibilityLabel={[resultBanner, recordLine].filter(Boolean).join('. ')} accessibilityLiveRegion="polite">
+                  <AppText variant="sectionTitle" style={{ color: '#0E5142' }}>{resultBanner}</AppText>
+                  {recordLine ? <AppText variant="bodyStrong" style={styles.recordText}>{recordLine}</AppText> : null}
+                </View>
+                <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />
+                {!story ? <SeniorButton testID="btn-parkgolf-next-hole" label={`${PARK_GOLF_HOLES[nextHoleIndex].title} 시작하기`}
+                  variant="accent" onPress={() => continueFromResult(nextHoleIndex)} /> : null}
+                <SeniorButton testID="btn-parkgolf-replay-hole" label="같은 홀 다시 도전하기"
+                  variant={story ? 'accent' : 'secondary'} onPress={() => continueFromResult(holeIndex)} />
+              </>
+            )}
+          </Card>
+        </ArcadeResultSection>
       ) : (
         <Card style={styles.controlCard}>
           <AppText variant="bodyStrong" accessibilityLiveRegion="polite" style={{ color: '#182620' }}>
-            {rolling ? '공이 굴러가고 있어요…' : lastShotNote}
+            {rolling ? '공이 굴러가고 있어요…' : mode === 'button' && lastShotNote === DRAG_HELP ? '방향과 힘을 고른 뒤 샷을 시작하세요.' : lastShotNote}
           </AppText>
-          {mode === 'button' ? (
+          {buttonAim && preview ? (
             <AppText variant="caption" accessibilityLiveRegion="polite" style={styles.previewText}>
               {rolling ? '공이 멈추면 다음 샷의 예상 경로를 보여 드립니다.' : <>
-                {preview.holed ? '점선 예상: 홀인' : `점선 예상: 홀컵까지 ${preview.distanceToCup}m`} · 힘 {powerLabel(aimedShot.power)}
+                {preview.holed ? '예상 홀인' : `예상 정지 위치에서 홀컵까지 ${preview.distanceToCup}m`} · 힘 {powerLabel(buttonAim.shot.power)}
                 {preview.hitBunker ? ' · 벙커 감속' : ''}{preview.bouncedBumper ? ' · 범퍼 반사' : ''}{preview.bouncedWall ? ' · 벽 반사' : ''}{preview.lippedOut ? ' · 홀컵 튕김' : ''}
               </>}
             </AppText>
           ) : null}
-          <ParkGolfControls
-            mode={mode}
-            inputSaveFailed={inputSaveFailed}
-            onModeChange={(next) => { triggerHaptic('light'); setChosenMode(next); }}
+          {buttonAims && buttonAim ? <ParkGolfControls
             aimAngle={aimAngle}
             powerStep={powerStep}
+            aims={buttonAims}
             onAim={(deg) => {
               if (shotLocked()) return;
               triggerHaptic('light');
@@ -438,10 +461,10 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
               setPowerStep(step);
             }}
             stack={stackControls}
-            busy={rolling || blocked}
+            busy={!screenActive || rolling || blocked}
             shootLabel={pendingHole !== null ? '위쪽에서 홀 변경을 확인해 주세요' : pendingRestart ? '아래에서 다시 시작할지 선택해 주세요' : rolling ? '공이 굴러가고 있어요' : '퍼팅 샷 날리기 (타격!)'}
-            onShoot={() => takeShot(aimedShot)}
-          />
+            onShoot={() => takeShot(buttonAim.shot, buttonAim.result)}
+          /> : null}
           {!story && strokes > 0 ? pendingRestart ? (
             <ChangeConfirmation
               message="이 홀을 처음부터 시작하면 현재 타수가 초기화됩니다. 다시 시작할까요?"

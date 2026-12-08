@@ -6,6 +6,7 @@ import {
   canFishAt,
   castLine,
   createFishing,
+  driftingBobber,
   type FishingState,
   reelProfile,
   reelSignal,
@@ -49,9 +50,9 @@ describe('던지기와 입질', () => {
     expect(near).toBeGreaterThanOrEqual(500);
   });
 
-  it('keeps every shadow inside the water while it swims', () => {
+  it.each(['pond', 'stream', 'sea'] as const)('keeps %s shadows inside the water while they swim', (water) => {
     for (let clock = 0; clock < 30_000; clock += 700) {
-      for (const shadow of shadowPositions(clock)) {
+      for (const shadow of shadowPositions(clock, water)) {
         expect(shadow.x).toBeGreaterThanOrEqual(0.05);
         expect(shadow.x).toBeLessThanOrEqual(0.95);
         expect(shadow.y).toBeGreaterThanOrEqual(0.05);
@@ -64,8 +65,27 @@ describe('던지기와 입질', () => {
     const waiting = castLine(createFishing(), { x: 4, y: -2 }, 0);
     expect(waiting.phase).toBe('wait');
     if (waiting.phase !== 'wait') return;
-    expect(waiting.cast).toEqual({ x: 1, y: 0 });
+    expect(waiting.cast).toEqual({ x: 0.92, y: 0.12 });
     expect(castLine(waiting, { x: 0.2, y: 0.2 }, 0)).toBe(waiting);
+  });
+
+  it('clamps casts away from rocks and carries the drifting position into the bite', () => {
+    const stream = castLine(createFishing(), { x: 0, y: 0.5 }, 1, 'stream');
+    expect(stream).toMatchObject({ phase: 'wait', cast: { x: 0.22, y: 0.5 } });
+    if (stream.phase !== 'wait') return;
+    const normal = tickFishing(stream, stream.biteInMs, false, 'stream');
+    expect(normal).toMatchObject({ phase: 'bite', cast: driftingBobber(stream.cast, stream.biteInMs, 'stream') });
+    expect(tickFishing(stream, stream.biteInMs, false, 'stream', true))
+      .toMatchObject({ phase: 'bite', cast: stream.cast, windowLeftMs: FISH_CATCH_WINDOW_MS });
+  });
+
+  it('uses different motion for a still pond, flowing stream, and breaking waves', () => {
+    const cast = { x: 0.5, y: 0.48 };
+    const pond = driftingBobber(cast, 500, 'pond');
+    const sea = driftingBobber(cast, 500, 'sea');
+    expect(sea.y - cast.y).toBeGreaterThan(pond.y - cast.y);
+    expect(driftingBobber(cast, 2500, 'stream').y).toBeGreaterThan(cast.y + 0.05);
+    expect(shadowPositions(0, 'stream')[0]).not.toEqual(shadowPositions(0, 'sea')[0]);
   });
 
   it('ignores an early hook, then gives a generous window before the fish leaves', () => {
@@ -87,13 +107,19 @@ describe('던지기와 입질', () => {
 
 describe('릴 감기', () => {
   it('gives rarer fish a longer fight with more struggles', () => {
-    const profiles = FISH.map((fish) => reelProfile(fish.id));
+    const profiles = [...FISH].sort((a, b) => b.weight - a.weight).map((fish) => reelProfile(fish.id));
     expect(profiles[0].struggles).toHaveLength(0);
     for (let i = 1; i < profiles.length; i += 1) {
-      expect(profiles[i].reelMs).toBeGreaterThan(profiles[i - 1].reelMs);
+      expect(profiles[i].reelMs).toBeGreaterThanOrEqual(profiles[i - 1].reelMs);
       expect(profiles[i].struggles.length).toBeGreaterThanOrEqual(profiles[i - 1].struggles.length);
     }
     expect(profiles.at(-1)!.struggles.length).toBeGreaterThan(profiles[1].struggles.length);
+  });
+
+  it('uses the catch frequency in that water to set the fight length', () => {
+    expect(reelProfile('goby', 'sea').struggles).toHaveLength(0);
+    expect(reelProfile('goby', 'sea').reelMs).toBe(3000);
+    expect(reelProfile('rockfish', 'sea').reelMs).toBeGreaterThan(3000);
   });
 
   it('falls back to the easiest fight for a fish it does not know', () => {

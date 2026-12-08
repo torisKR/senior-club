@@ -4,7 +4,7 @@ import {
   PARK_GOLF_HOLES, createInitialAlkkagiStones, createSacheonseongBoard, createSacheonseongDeal, findFirstSacheonseongHint,
   findSacheonseongPath, hasAlkkagiProgress, shuffleSacheonseongBoard, simulateParkGolfShot,
 } from './arcade-logic';
-import { sacheonseongPathSegments } from './sacheonseong-layout';
+import { sacheonseongBoardLayout, sacheonseongPathSegments } from './sacheonseong-layout';
 
 describe('arcade game mechanics', () => {
   it('reflects on the actual bumper segment and leaves a shot outside the segment unaffected', () => {
@@ -78,6 +78,36 @@ describe('arcade game mechanics', () => {
     const hint = findFirstSacheonseongHint(shuffled);
     expect(hint).not.toBeNull();
     expect(findSacheonseongPath(shuffled, hint![0], hint![1])).not.toBeNull();
+  });
+
+  it('can finish a reshuffled board with uneven holes and preserves the original tile inventory', () => {
+    const positions = [0, 4, 5, 8, 10, 11, 12, 18, 22, 23];
+    const motifs = ['crane', 'plum', 'maple', 'moon', 'celadon'];
+    const board = createSacheonseongBoard().map((row) => row.map((cell) => {
+      const index = positions.indexOf(cell.row * 6 + cell.col);
+      return { ...cell, motifId: index < 0 ? null : motifs[Math.floor(index / 2)] };
+    }));
+    const shuffled = shuffleSacheonseongBoard(board);
+    const occupied = (value: typeof board) => value.flat().map((cell) => cell.motifId !== null);
+    const inventory = (value: typeof board) => value.flat().map((cell) => cell.motifId).filter(Boolean).sort();
+    expect(occupied(shuffled)).toEqual(occupied(board));
+    expect(inventory(shuffled)).toEqual(inventory(board));
+    for (const motif of motifs) {
+      const hint = findFirstSacheonseongHint(shuffled);
+      expect(hint, motif).not.toBeNull();
+      for (const { row, col } of hint!) shuffled[row][col].motifId = null;
+    }
+    expect(shuffled.flat().every((cell) => cell.motifId === null)).toBe(true);
+  });
+
+  it('fits a six-column board when its touch targets fit and scrolls to preserve larger tiles', () => {
+    expect(sacheonseongBoardLayout(6, 361, false)).toEqual({ tileWidth: 49, scrollable: false });
+    expect(sacheonseongBoardLayout(6, 328, false)).toEqual({ tileWidth: 44, scrollable: false });
+    expect(sacheonseongBoardLayout(6, 288, false)).toEqual({ tileWidth: 44, scrollable: true });
+    expect(sacheonseongBoardLayout(6, 361, true)).toEqual({ tileWidth: 50, scrollable: true });
+    const [line] = sacheonseongPathSegments([{ row: 0, col: 0 }, { row: 0, col: 1 }], 4, 6, 44);
+    expect(line.left).toBe(37);
+    expect(line.width).toBe(54);
   });
 
   it('deals varied later stages with a legal complete removal sequence', () => {

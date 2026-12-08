@@ -49,7 +49,7 @@ export type FacilityRoute = '/clubs' | '/events' | '/chat' | '/me' | '/house' | 
 
 /** 같은 타일 종류 안에서 그림을 고르는 값 (솔숲 산길·오일장터 타일 포함) */
 export type TileVariant =
-  | 'pine' | 'cherry' | 'yellow' | 'purple'
+  | 'pine' | 'cherry' | 'yellow' | 'purple' | 'sand'
   | 'dirt' | 'steps' | 'stream' | 'cliff' | 'logbridge' | 'spring' | 'cairn' | 'mushroomlog' | 'bigpine'
   | 'paving' | 'cheongsa' | 'crates' | 'jars' | 'flags' | 'yut';
 
