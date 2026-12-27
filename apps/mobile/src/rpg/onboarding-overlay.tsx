@@ -131,12 +131,15 @@ export function OnboardingOverlay({ reduceMotion = null }: { reduceMotion?: bool
               </AppText>
             </Pressable>
           </View>
-          <AppText variant="body" style={styles.tutorialBody}>
-            {copy.body}
-          </AppText>
-          <AppText variant="caption" style={styles.tutorialHint}>
-            {copy.hint}
-          </AppText>
+          {/* 낮은 화면에서는 배너가 줄어들고 남은 안내는 밀어 읽습니다. */}
+          <ScrollView persistentScrollbar style={styles.tutorialScroll} contentContainerStyle={styles.tutorialContent}>
+            <AppText variant="body" style={styles.tutorialBody}>
+              {copy.body}
+            </AppText>
+            <AppText variant="caption" style={styles.tutorialHint}>
+              {copy.hint}
+            </AppText>
+          </ScrollView>
         </View>
       ) : null}
     </>
@@ -210,8 +213,7 @@ const styles = StyleSheet.create({
     width: 20,
   },
   tutorialCard: {
-    marginHorizontal: Spacing.lg,
-    marginBottom: Spacing.sm,
+    flexShrink: 1,
     padding: Spacing.md,
     gap: 4,
     backgroundColor: '#FFF6DC',
@@ -219,6 +221,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#F0BF4F',
   },
+  tutorialScroll: { flexGrow: 0, flexShrink: 1 },
+  tutorialContent: { gap: 4 },
   tutorialHeader: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -9,7 +9,7 @@ import { ArcadeSaveNotice } from '@/arcade/arcade-save-notice';
 import { FocusedBackgroundAudio } from '@/audio/focused-background-audio';
 import { playSfx } from '@/audio/sound-manager';
 import { AppText, SeniorButton } from '@/components/ui';
-import { FontWeights, Spacing } from '@/constants/theme';
+import { FontWeights, LineHeights, Spacing } from '@/constants/theme';
 import { PixelFx } from '@/fx/pixel-fx';
 import { useReduceMotion } from '@/fx/use-reduce-motion';
 import { useEffectiveSafeAreaInsets } from '@/hooks/use-effective-safe-area-insets';
@@ -50,6 +50,7 @@ import { TypewriterText } from '@/components/game/typewriter-text';
 
 import { HudStats } from './hud-stats';
 import { askForReviewAt } from './review-prompt';
+import { villageHudLayout } from './village-hud-layout';
 import { hud } from './village-hud-styles';
 import { villageStyles as styles } from './village-styles';
 import { AMBIENCE_REST_SHORE, AMBIENCE_REST_WIND, BGM_CLUB_LOUNGE } from '@/audio/bgm';
@@ -169,7 +170,12 @@ export function VillageMapScreen() {
   const [statusHeight, setStatusHeight] = useState(0);
   const hudDetailTop = insets.top + Math.max(132, Spacing.sm + statusHeight + Spacing.sm);
   const wideHud = fontScale >= 1.4 || largeTextEnabled;
-  const compactLocation = viewportWidth < 360 && wideHud;
+  const lineHeights = LineHeights[largeTextEnabled ? 'large' : 'standard'];
+  const { icon: hudIconSize, gap: hudGap, shortLocation, guideFocusY, tutorialTop } = villageHudLayout({
+    height: viewportHeight, top: insets.top, bottom: insets.bottom, detailTop: hudDetailTop,
+    captionLine: lineHeights.caption * fontScale, buttonLine: lineHeights.key * fontScale,
+  });
+  const compactLocation = shortLocation || (viewportWidth < 360 && wideHud);
   const stackRoutine = viewportWidth < 360 || fontScale >= 1.3 || largeTextEnabled;
   const wrapJournalTabs = viewportWidth < 380 || stackRoutine;
 
@@ -440,6 +446,8 @@ export function VillageMapScreen() {
     && saveProtection === 'ready' && state.onboarding.step === 'done'
     && activities.active && !modalOpen && !panelOpen && !guidance && !actionNotice;
   const watchingScenery = activities.watchingScenery;
+  const guiding = Boolean(guidance && guidanceText) && !panelOpen;
+  const tutorialVisible = saveProtection === 'ready' && state.storyLegacyChoice !== 'pending' && state.onboarding.step !== 'done' && !panelOpen;
   const shoreAmbience = activities.fishingWater === 'sea' || (activities.resting && map.id === 'seaside');
   const activityAmbience = activities.resting || shoreAmbience;
   const announcementKey = arrived && arrivalActionIds?.length && destination
@@ -479,14 +487,14 @@ export function VillageMapScreen() {
         </View>
         <HudStats vitality={vitality} acorns={acorns} warmth={heartWarmth} />
       </View>
-      <View style={hud.buttonColumn}>
-        <HudButton wide={wideHud} testID="hud-journal" icon={HUD_BAG} label="가방" onPress={() => setSheet('journal')} />
-        <HudButton wide={wideHud} testID="btn-open-story-cutscene" icon={HUD_STORY} label="이야기" onPress={() => setStoryModalOpen(true)} />
-        <HudButton wide={wideHud} testID="hud-menu" icon={HUD_MENU} label="메뉴" onPress={() => setSheet('menu')} />
-        <HudButton wide={wideHud} testID="hud-map" icon={HUD_MAP} label="지도" onPress={() => setMinimapOpen(true)} />
+      <View style={{ gap: hudGap }}>
+        <HudButton wide={wideHud} iconSize={hudIconSize} testID="hud-journal" icon={HUD_BAG} label="가방" onPress={() => setSheet('journal')} />
+        <HudButton wide={wideHud} iconSize={hudIconSize} testID="btn-open-story-cutscene" icon={HUD_STORY} label="이야기" onPress={() => setStoryModalOpen(true)} />
+        <HudButton wide={wideHud} iconSize={hudIconSize} testID="hud-menu" icon={HUD_MENU} label="메뉴" onPress={() => setSheet('menu')} />
+        <HudButton wide={wideHud} iconSize={hudIconSize} testID="hud-map" icon={HUD_MAP} label="지도" onPress={() => setMinimapOpen(true)} />
       </View>
     </View>
-  ), [acorns, heartWarmth, insets.top, maxVitality, rankLabel, vitality, wideHud]);
+  ), [acorns, heartWarmth, hudGap, hudIconSize, insets.top, maxVitality, rankLabel, vitality, wideHud]);
   const noticeToast = (
     <View pointerEvents="none" style={hud.noticeToast}>
       <AppText accessibilityLiveRegion="polite" variant="bodyStrong" style={hud.noticeText}>{actionNotice}</AppText>
@@ -505,7 +513,7 @@ export function VillageMapScreen() {
           onMovementEnd={handleMovementEnd} pose={activities.pose} celebration={activities.celebration}
           celebrationProp={activities.celebrationProp} onCelebrationDone={activities.finishCelebration}
           nowMs={activities.nowMs} paused={modalOpen} sceneryOnly={watchingScenery}
-          focusY={panelOpen && !watchingScenery ? 0.27 : 0.5} route={route} />
+          focusY={panelOpen && !watchingScenery ? 0.27 : guiding ? guideFocusY : 0.5} route={route} />
       </View>
       {/* 떠다니는 조이스틱: 마을 빈 곳 어디든 누른 자리에서 시작합니다 (HUD·대화창은 이 층 위). */}
       {!watchingScenery && (
@@ -765,12 +773,15 @@ export function VillageMapScreen() {
       {/* 현재 위치 · 안내 토스트 · 동행 표시 */}
       {!watchingScenery && (
         <View pointerEvents="none" style={[hud.toastStack, { top: hudDetailTop, right: wideHud ? 112 : 96 }]}>
-          <View style={hud.locationPill}>
-            <AppText variant="caption" style={hud.locationText}>
-              {regionName(state.mapId, state.playerPos.x, state.playerPos.y)}{compactLocation ? '' : ` · ${currentTile.name ?? '길'}`}
-            </AppText>
-          </View>
-          {guidance && guidanceText && !panelOpen ? (
+          {/* 낮은 화면에서 길을 안내할 때는 주인공을 가리지 않게 안내만 둡니다. */}
+          {guiding && shortLocation ? null : (
+            <View style={hud.locationPill}>
+              <AppText variant="caption" style={hud.locationText}>
+                {regionName(state.mapId, state.playerPos.x, state.playerPos.y)}{compactLocation ? '' : ` · ${currentTile.name ?? '길'}`}
+              </AppText>
+            </View>
+          )}
+          {guiding && guidance ? (
             <View style={hud.locationPill}>
               <AppText variant="caption" style={hud.locationText}>{guidance.destination.name} · {guidanceText}</AppText>
             </View>
@@ -784,15 +795,17 @@ export function VillageMapScreen() {
         </View>
       )}
 
-      {/* 최초 1회 프롤로그 + 3단계 튜토리얼 배너 (상단 HUD 아래에 띄웁니다) */}
-      {!watchingScenery && saveProtection === 'ready' && state.storyLegacyChoice !== 'pending' ? (
-        <View pointerEvents="box-none" style={[hud.tutorialSlot, { top: hudDetailTop }]}>
-          <OnboardingOverlay reduceMotion={reduceMotion} />
-        </View>
-      ) : null}
-
-      {/* ── 하단: RPG 대화창 + 조이스틱 + 행동 버튼 ── */}
-      <View pointerEvents="box-none" style={[hud.bottom, { paddingBottom: insets.bottom + Spacing.md }]}>
+      {/* ── 하단: 튜토리얼 + RPG 대화창 + 조이스틱 + 행동 버튼 ── */}
+      <View pointerEvents="box-none" style={[
+        hud.bottom, { paddingBottom: insets.bottom + Spacing.md }, tutorialVisible && { maxHeight: viewportHeight - tutorialTop },
+      ]}>
+        {/* 최초 1회 프롤로그 + 3단계 튜토리얼 배너 (위쪽 메뉴·길 안내와 겹치지 않게 조작부 바로 위) */}
+        {tutorialVisible && !watchingScenery ? (
+          <>
+            <OnboardingOverlay reduceMotion={reduceMotion} />
+            <View pointerEvents="none" style={hud.tutorialGap} />
+          </>
+        ) : null}
         {/* 창이 열려 있으면 안내는 창 바로 위에 — 위로 올린 주인공을 가리지 않게 */}
         {actionNotice && panelOpen && !watchingScenery ? noticeToast : null}
         {showLetterInvite ? (
@@ -1014,10 +1027,10 @@ function QuickSetting({ label, value, onChange }: { label: string; value: boolea
   );
 }
 
-function HudButton({ testID, icon, label, onPress, wide }: { testID: string; icon: number; label: string; onPress: () => void; wide: boolean }) {
+function HudButton({ testID, icon, iconSize, label, onPress, wide }: { testID: string; icon: number; iconSize: number; label: string; onPress: () => void; wide: boolean }) {
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[hud.hudButton, wide && hud.wideHudButton]}>
-      <Image source={icon} style={hud.hudIcon} contentFit="contain" />
+      <Image source={icon} style={{ width: iconSize, height: iconSize }} contentFit="contain" />
       <AppText variant="caption" style={hud.hudLabel}>{label}</AppText>
     </Pressable>
   );

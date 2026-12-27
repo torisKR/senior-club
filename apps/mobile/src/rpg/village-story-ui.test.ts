@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   backupBlocked: false,
   announce: vi.fn(),
   push: vi.fn(),
+  window: { width: 390, height: 800, fontScale: 1 },
   audio: { loop: false, volume: 0, play() {}, pause() {} },
 }));
 vi.mock('react-native', () => {
@@ -30,7 +31,7 @@ vi.mock('react-native', () => {
     Switch: () => null,
     Pressable: ({ children, onPress, testID }: { children?: ReactNode; onPress?: () => void; testID?: string }) => createElement('button', { onClick: onPress, 'data-testid': testID }, children),
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
-    useWindowDimensions: () => ({ width: 390, height: 800 }),
+    useWindowDimensions: () => mocks.window,
     PixelRatio: { roundToNearestPixel: (value: number) => value },
   };
 });
@@ -130,6 +131,7 @@ beforeEach(() => {
   // Metro replaces these static asset requires on device; the DOM test does not load art.
   extensions['.m4a'] = (module) => { module.exports = 1; };
   mocks.saves.clear(); mocks.cp = 2000; mocks.backupBlocked = false; mocks.push.mockClear();
+  mocks.window = { width: 390, height: 800, fontScale: 1 };
   mocks.announce.mockClear();
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -226,6 +228,26 @@ describe('village story controls', () => {
     await clickTestId('btn-world-action');
     expect(current.state.life.photos).toEqual([{ spotId: 'pond', day: expect.any(String) }]);
     expect(mocks.announce).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ width: 390, height: 800, fontScale: 1 }, true],
+    [{ width: 274, height: 488, fontScale: 1.3 }, false],
+  ])('keeps the location clear of the player on %o', async (window, roomy) => {
+    mocks.window = window;
+    mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
+      storyVersion: 3, currentChapterId: 'chapter_1', worldVersion: WORLD_VERSION,
+      mapId: 'field', playerPos: { x: 30, y: 30 }, lastSavedTimestampMs: Date.now(),
+    }));
+    await mount();
+    const shown = () => [...container.querySelectorAll('div')].map((item) => item.textContent ?? '').filter((text) => /^청솔마을( · |$)/.test(text));
+    expect(shown().length).toBeGreaterThan(0);
+    expect(shown().some((text) => text.startsWith('청솔마을 · '))).toBe(roomy);
+    await clickTestId('hud-map');
+    await clickTestId('minimap-tab-destinations');
+    await clickTestId('minimap-guide-photo-pond');
+    expect(container.textContent).toContain('연못 선착장 (사진) · ');
+    expect(shown().length > 0).toBe(roomy);
   });
 
   it('puts the guided bus first and keeps the destination while changing villages', async () => {

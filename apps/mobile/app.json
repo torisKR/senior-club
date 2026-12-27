@@ -3,7 +3,7 @@
     "name": "시니어클럽: 파크골프 알까기 사천성",
     "slug": "club-senior",
     "description": "청솔마을을 걸으며 나만의 시간을 되찾는 픽셀 RPG. 산책, 낚시, 텃밭과 파크골프·알까기·사천성을 즐겨요.",
-    "version": "0.2.0",
+    "version": "0.2.2",
     "orientation": "portrait",
     "platforms": ["android", "ios"],
     "icon": "./assets/images/senior-club-icon-v2.png",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.toris.seniorclub",
-      "versionCode": 213033841,
+      "versionCode": 213033844,
       "allowBackup": false,
       "predictiveBackGestureEnabled": true,
       "permissions": [],

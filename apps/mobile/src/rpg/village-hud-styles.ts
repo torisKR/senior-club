@@ -1,7 +1,7 @@
 import { StyleSheet } from 'react-native';
 
 import { PixelPalette } from '@/components/game/pixel-theme';
-import { FontWeights, Radius, Spacing } from '@/constants/theme';
+import { FontWeights, Radius, Spacing, TouchTarget } from '@/constants/theme';
 
 /** 픽셀 창 공통 모양: 직각에 가까운 모서리 + 호두 바깥선. */
 const frame = { borderRadius: 2, borderWidth: 3, borderColor: PixelPalette.outline } as const;
@@ -26,16 +26,15 @@ export const hud = StyleSheet.create({
   stat: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   statIcon: { width: 22, height: 22 },
   statusText: { color: '#FCF9F2', fontVariant: ['tabular-nums'], fontFamily: FontWeights.strong },
-  buttonColumn: { gap: Spacing.sm },
-  hudButton: { width: 64, minHeight: 64, alignItems: 'center', justifyContent: 'center' },
+  hudButton: { width: 64, minHeight: TouchTarget.compact, alignItems: 'center', justifyContent: 'center' },
   wideHudButton: { width: 88 },
   rewardScroll: { width: '100%', maxWidth: 420, maxHeight: '100%', flexGrow: 0, flexShrink: 1 },
   choiceScroll: { ...lightFrame, width: '100%', maxWidth: 420, maxHeight: '100%', flexGrow: 0, flexShrink: 1 },
   choiceContent: { padding: Spacing.md, gap: Spacing.sm },
   choiceTitle: { color: PixelPalette.ink },
-  hudIcon: { width: 52, height: 52 },
   hudLabel: { color: '#FCF9F2', fontFamily: FontWeights.strong, textShadowColor: '#182620', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
-  tutorialSlot: { position: 'absolute', left: Spacing.md, right: Spacing.md },
+  /** 튜토리얼이 조이스틱 위에 앉게 하는 틈. 자리가 모자라면 튜토리얼보다 먼저 줄어듭니다. */
+  tutorialGap: { height: Spacing.xxxl, marginTop: -Spacing.sm, flexShrink: 1000 },
   toastStack: { position: 'absolute', left: Spacing.md, right: 96, gap: 6, alignItems: 'flex-start' },
   locationPill: { ...darkFrame, borderWidth: 2, paddingHorizontal: 10, paddingVertical: 4 },
   locationText: { color: '#FCF9F2' },

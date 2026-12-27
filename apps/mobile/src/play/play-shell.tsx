@@ -18,6 +18,7 @@ import { todayKey } from '@/rpg/daily-reset';
 import { useRpg } from '@/rpg/rpg-store';
 import { storage } from '@/utils/storage';
 
+import { SIDE_LAYOUT, usesSideLayout } from './play-layout';
 import {
   MIN_REWARD_SCORE, PLAY_RECORDS_KEY, commitPlayRound, nextLowStreak, normalizePlayRecords, settlePlayRound, shouldSuggestEasy,
   type PlayGameId, type PlayRoundResult,
@@ -177,31 +178,43 @@ export interface PlayShellProps {
   children: (scale: number) => ReactNode;
 }
 
-function PlayHud(props: Pick<PlayShellProps, 'scoreLabel' | 'bestLabel' | 'status' | 'aside' | 'timingText'>) {
-  return (
-    <PixelPanel decorated={false} style={styles.hud}>
-      <View style={styles.hudRow}>
+/** side: 낮은 화면에서 놀이판 옆에 서는 좁은 점수판. 넘치는 글은 판 안에서 밀어 읽습니다. */
+interface SideProps { side: boolean }
+
+function PlayHud({ side, ...props }: SideProps & Pick<PlayShellProps, 'scoreLabel' | 'bestLabel' | 'status' | 'aside' | 'timingText'>) {
+  const best = <AppText variant="caption" color={PixelPalette.inkSoft}>{props.bestLabel}</AppText>;
+  const content = (
+    <>
+      <View style={[styles.hudRow, side && styles.sideHudRow]}>
         <View style={styles.hudScore} accessible accessibilityLabel={`${props.scoreLabel}, ${props.bestLabel}`}>
-          <AppText variant="title" color={PixelPalette.ink} style={styles.tabular} numberOfLines={1}>{props.scoreLabel}</AppText>
-          <AppText variant="caption" color={PixelPalette.inkSoft}>{props.bestLabel}</AppText>
+          <AppText variant={side ? 'key' : 'title'} color={PixelPalette.ink} style={styles.tabular} numberOfLines={side ? undefined : 1}>{props.scoreLabel}</AppText>
+          {side ? null : best}
         </View>
         {props.aside}
       </View>
       <AppText variant="body" color={PixelPalette.ink} accessibilityLiveRegion={props.timingText ? 'none' : 'polite'}>{props.status}</AppText>
+      {side ? best : null}
+    </>
+  );
+  return (
+    <PixelPanel decorated={false} style={[styles.hud, side && styles.sideHud]}>
+      {side ? <ScrollView persistentScrollbar contentContainerStyle={styles.sideHudContent}>{content}</ScrollView> : content}
     </PixelPanel>
   );
 }
 
 /** 느린 모드 스위치와, 놀이판을 누르기 어려운 분을 위한 큰 행동 버튼(72dp). */
-function PlayControls(props: Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleEasy' | 'actionLabel' | 'actionHint' | 'actionDisabled' | 'onAction' | 'outcome' | 'paused' | 'timingText'>) {
+function PlayControls({ side, ...props }: SideProps & Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleEasy' | 'actionLabel' | 'actionHint' | 'actionDisabled' | 'onAction' | 'outcome' | 'paused' | 'timingText'>) {
   const { fontScale } = useWindowDimensions();
   const { largeTextEnabled } = useAppState();
   const keyLineHeight = LineHeights[largeTextEnabled ? 'large' : 'standard'].key;
   // Leave room for a two-line cue at large font sizes so the board does not
   // move when the timing text changes.
   const timedHeight = Math.ceil(2.2 * keyLineHeight * Math.max(1, fontScale)) + 20;
+  // 좁은 버튼에서는 바로 위 신호 줄과 같은 글을 되풀이하지 않습니다.
+  const cue = side ? undefined : props.timingText;
   return (
-    <View style={styles.controls}>
+    <View style={[styles.controls, side && styles.sideGap]}>
       <SeniorButton
         testID={`${props.testID}-easy`}
         label={props.easy ? '느린 모드 켜짐' : '느린 모드 꺼짐'}
@@ -212,24 +225,28 @@ function PlayControls(props: Pick<PlayShellProps, 'testID' | 'easy' | 'onToggleE
         accessibilityHint="천천히 움직이고, 누를 때를 화면 글자와 '지금' 안내로 알려 드립니다"
         accessibilityState={{ checked: props.easy }}
         onPress={props.onToggleEasy}
-        style={styles.easyButton}
+        style={[styles.easyButton, side && styles.sideButton]}
       />
       <SeniorButton
         testID={`${props.testID}-action`}
-        label={props.timingText ? `${props.actionLabel}\n${props.timingText}` : props.actionLabel}
+        label={cue ? `${props.actionLabel}\n${cue}` : props.actionLabel}
         accessibilityLabel={props.actionLabel}
         variant="accent"
         fullWidth={false}
         accessibilityHint={props.actionHint}
         disabled={props.outcome !== null || props.paused || props.actionDisabled}
         onPress={props.onAction}
-        style={[styles.actionButton, props.timingText ? { minHeight: Math.max(72, timedHeight) } : null]}
+        style={[styles.actionButton, cue ? { minHeight: Math.max(72, timedHeight) } : null, side && styles.sideButton]}
       />
     </View>
   );
 }
 
 export function PlayShell(props: PlayShellProps) {
+  const { fontScale } = useWindowDimensions();
+  const { largeTextEnabled } = useAppState();
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const side = usesSideLayout(bodyHeight, fontScale * LineHeights[largeTextEnabled ? 'large' : 'standard'].body / LineHeights.standard.body);
   const [area, setArea] = useState({ width: 0, height: 0 });
   const scale = Math.min(area.width / FIELD.width, area.height / FIELD.height);
   const onLayout = (event: LayoutChangeEvent) => {
@@ -246,34 +263,39 @@ export function PlayShell(props: PlayShellProps) {
 
   return (
     <Screen testID={props.testID} scroll={false} contentContainerStyle={styles.screen}>
-      <PlayHud {...props} />
+      <View style={[styles.body, side && styles.sideGap]} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
+        <View style={[styles.board, side && styles.sideBoard]}>
+          {/* Yoga는 처음 잰 flex 기준 길이를 재사용해, 세로로 쌓였을 때의 점수판 높이를 폭으로 씁니다. 배치가 바뀌면 새로 만듭니다. */}
+          <PlayHud key={side ? 'side' : 'stacked'} {...props} side={side} />
 
-      <View style={styles.area} onLayout={onLayout}>
-        {scale > 0 ? (
-          <View style={[styles.field, { width: FIELD.width * scale, height: FIELD.height * scale, backgroundColor: props.fieldColor ?? PixelPalette.hanjiShade }]}>
-            <View style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
-              {props.children(scale)}
-            </View>
-            {/* 맨 위 투명 판이 터치를 받아, 누른 자리가 늘 놀이판 기준 좌표가 됩니다. */}
-            <View
-              testID={`${props.testID}-field`}
-              style={StyleSheet.absoluteFill}
-              accessible={false}
-              onStartShouldSetResponder={() => playing}
-              onResponderGrant={(event) => props.onFieldPress(toX(event))}
-              onResponderMove={(event) => props.onFieldMove?.(toX(event))}
-            />
+          <View style={[styles.area, side && styles.sideArea]} onLayout={onLayout}>
+            {scale > 0 ? (
+              <View style={[styles.field, { width: FIELD.width * scale, height: FIELD.height * scale, backgroundColor: props.fieldColor ?? PixelPalette.hanjiShade }]}>
+                <View style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                  {props.children(scale)}
+                </View>
+                {/* 맨 위 투명 판이 터치를 받아, 누른 자리가 늘 놀이판 기준 좌표가 됩니다. */}
+                <View
+                  testID={`${props.testID}-field`}
+                  style={StyleSheet.absoluteFill}
+                  accessible={false}
+                  onStartShouldSetResponder={() => playing}
+                  onResponderGrant={(event) => props.onFieldPress(toX(event))}
+                  onResponderMove={(event) => props.onFieldMove?.(toX(event))}
+                />
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {props.timingText && playing ? (
+          <View style={styles.timingRow}>
+            <AppText variant="caption" color={PixelPalette.ink} align="center" selectable={false}
+              importantForAccessibility="no">{props.timingText}</AppText>
           </View>
         ) : null}
+        <PlayControls {...props} side={side} />
       </View>
-
-      {props.timingText && playing ? (
-        <View style={styles.timingRow}>
-          <AppText variant="caption" color={PixelPalette.ink} align="center" selectable={false}
-            importantForAccessibility="no">{props.timingText}</AppText>
-        </View>
-      ) : null}
-      <PlayControls {...props} />
 
       {props.outcome ? <PlayResult {...props} outcome={props.outcome} /> : null}
       {props.paused && !props.outcome ? <PlayPaused testID={props.testID} onResume={props.onResume} /> : null}
@@ -367,7 +389,9 @@ function PlayResult({ outcome, resultTitle: title, unit, onRetry, testID, easy, 
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, gap: 10, paddingTop: 10 },
+  screen: { flex: 1, paddingTop: 10 },
+  body: { flex: 1, gap: 10 },
+  board: { flex: 1, gap: 10 },
   hud: { paddingVertical: 10, paddingHorizontal: 14, gap: 4 },
   hudRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   hudScore: { flexShrink: 1 },
@@ -378,6 +402,16 @@ const styles = StyleSheet.create({
   easyButton: { flex: 1, minHeight: 72 },
   actionButton: { flex: 1.3, minHeight: 72 },
   timingRow: { backgroundColor: PixelPalette.hanjiShade },
+  sideGap: { gap: SIDE_LAYOUT.gap },
+  sideBoard: { flexDirection: 'row', gap: SIDE_LAYOUT.gap },
+  sideHud: { flex: 1, paddingVertical: 6, paddingHorizontal: 6 },
+  sideHudRow: { flexWrap: 'wrap', gap: 4 },
+  sideHudContent: { gap: 4 },
+  sideArea: { flex: SIDE_LAYOUT.fieldFlex },
+  sideButton: {
+    flex: 1, minHeight: SIDE_LAYOUT.buttonMinHeight,
+    paddingHorizontal: SIDE_LAYOUT.buttonPaddingHorizontal, paddingVertical: SIDE_LAYOUT.buttonPaddingVertical,
+  },
   resultScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: `${PixelPalette.outline}99` },
   resultScroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   result: { gap: 12, alignItems: 'stretch' },
