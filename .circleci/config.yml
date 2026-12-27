@@ -65,4 +65,4 @@ workflows:
           machine: << pipeline.parameters.machine >>
           context: [toris-android-ci, play-toris, expo, app-senior_club]
           serial-group: << pipeline.project.slug >>/senior_club/play-release
-          filters: { branches: { only: "main" } }
+          filters: { branches: { only: "studio" } }
