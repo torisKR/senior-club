@@ -1,5 +1,7 @@
 # 모노레포(toris-game-studio)가 만드는 앱별 저장소의 설정. toris-android-ci bin/wire-app 이 만든다.
-# main 에 push 되면 Android AAB 를 만들어 Play internal 트랙에만 올린다. production 승격 작업은 없다.
+# push 되면 Android AAB 를 만들어 Play internal 트랙에 올린다. iOS 는 같은 push 로 Xcode Cloud 가 TestFlight 에 올린다.
+# 그다음 approve-store 를 사람이 승인하면 이 커밋의 두 빌드가 Play production 과 App Store 심사로 간다. 승인 없이는 가지 않는다.
+# 바뀌는 점: 앱의 release-notes/<언어>.txt. 확인만 하려면 bin/run-app <앱> store-check (아무것도 바꾸지 않는다).
 # 기계는 둘 중 하나다. push 는 cloudflare 로 돌고, CircleCI 기계는 toris-android-ci 의 bin/run-app <앱> circleci 로 고른다.
 #   cloudflare  자체 러너(Cloudflare 컨테이너). CircleCI 크레딧을 쓰지 않는다.
 #   circleci    CircleCI 의 large 기계. torisKR 조직의 월 크레딧을 쓴다.
@@ -9,6 +11,9 @@ parameters:
     type: enum
     enum: [cloudflare, circleci]
     default: cloudflare
+  store_check:
+    type: boolean
+    default: false
 executors:
   cloudflare:
     machine: true
@@ -58,11 +63,75 @@ jobs:
       - run: { name: 실패 기록, command: ~/toris-ci/bin/ci-release on-fail, when: on_fail }
       - run: { name: 정리·사용량, command: ~/toris-ci/bin/ci-release cleanup, when: always }
       - store_artifacts: { path: ~/toris-ci-work/out, destination: release, when: always }
+  store:
+    parameters:
+      machine: { type: executor }
+      stage: { type: enum, enum: [store-play, store-ios] }
+    executor: << parameters.machine >>
+    environment:
+      TORIS_APP: senior_club
+      TORIS_CF_INTERNAL: "1"
+      TORIS_CI_REF: main
+      STORE_DRY_RUN: << pipeline.parameters.store_check >>
+      PIPELINE_NUMBER: << pipeline.number >>
+      PIPELINE_TRIGGER_SOURCE: << pipeline.trigger_source >>
+    steps:
+      - checkout
+      - run:
+          name: 공통 도구 받기 (toris-android-ci)
+          command: |
+            set -euo pipefail
+            install -d -m 700 ~/.ssh
+            # GitHub's published ed25519 host key (docs.github.com "GitHub's SSH key fingerprints")
+            echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+            key=$(mktemp); chmod 600 "$key"
+            printenv TORIS_CI_DEPLOY_KEY_B64 | base64 -d > "$key"
+            [[ -s "$key" ]] || { echo "context toris-android-ci (TORIS_CI_DEPLOY_KEY_B64) is missing" >&2; exit 1; }
+            echo "export TORIS_CI_DEPLOY_KEY_PATH=$key" >> "$BASH_ENV"
+            GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes" \
+              git clone --quiet --depth 1 --branch "$TORIS_CI_REF" git@github.com:torisKR/toris-android-ci.git ~/toris-ci
+            git -C ~/toris-ci log -1 --format='tools %H %s'
+      - run: { name: 이벤트·체크아웃 SHA 확인, command: ~/toris-ci/bin/ci-release init }
+      - run: { name: << parameters.stage >>, command: ~/toris-ci/bin/ci-release << parameters.stage >>, no_output_timeout: 70m }
+      - run: { name: 정리, command: ~/toris-ci/bin/ci-release cleanup, when: always }
+      - store_artifacts: { path: ~/toris-ci-work/out, destination: store, when: always }
 workflows:
   internal-release:
+    when: { not: << pipeline.parameters.store_check >> }
+    max_auto_reruns: 1   # 네트워크나 기계 문제로 실패하면 실패한 작업부터 한 번 더 돈다
     jobs:
       - release:
           machine: << pipeline.parameters.machine >>
           context: [toris-android-ci, play-toris, expo, app-senior_club]
           serial-group: << pipeline.project.slug >>/senior_club/play-release
           filters: { branches: { only: "studio" } }
+      - approve-store:
+          type: approval
+          requires: [release]
+      - store:
+          name: play-production
+          stage: store-play
+          machine: << pipeline.parameters.machine >>
+          requires: [approve-store]
+          context: [toris-android-ci, play-toris]
+          serial-group: << pipeline.project.slug >>/senior_club/play-release
+      - store:
+          name: app-review
+          stage: store-ios
+          machine: << pipeline.parameters.machine >>
+          requires: [approve-store]
+          context: [toris-android-ci, appstore]
+  store-check:
+    when: << pipeline.parameters.store_check >>
+    jobs:
+      - store:
+          name: play-production-check
+          stage: store-play
+          machine: << pipeline.parameters.machine >>
+          context: [toris-android-ci, play-toris]
+          serial-group: << pipeline.project.slug >>/senior_club/play-release
+      - store:
+          name: app-review-check
+          stage: store-ios
+          machine: << pipeline.parameters.machine >>
+          context: [toris-android-ci, appstore]
