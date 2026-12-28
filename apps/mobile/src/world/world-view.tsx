@@ -44,6 +44,7 @@ import { boundaryAhead, cameraOrigin, CHUNK_TILES, chunkBoundsForViewport, facin
 import { MapBoundaryChunk, MapChunk, TILE_DP } from './render/map-chunk';
 import { VillagePeople } from './render/village-people';
 import { LanternLights } from './render/lantern-lights';
+import { useVillageClock } from './village-clock-context';
 import { villageLighting } from './time-of-day';
 import { useWorldActive } from './use-world-active';
 
@@ -300,11 +301,6 @@ export function WorldView({ map, joystick, onMovementStart, onTileChange, onMove
   }, [bounds.left, bounds.right, bounds.top, bounds.bottom]);
   const visibleBuildings = useMemo(() => map.buildings.filter((building) =>
     isRectNearVisibleChunks(building.x, building.y - 1, building.width, building.height + 1, chunks)), [map, chunks]);
-  const hour = useMemo(() => {
-    const time = new Date(nowMs);
-    return time.getHours() + time.getMinutes() / 60;
-  }, [nowMs]);
-  const light = useMemo(() => villageLighting(hour), [hour]);
 
   const handleLayout = (event: LayoutChangeEvent) => {
     viewW.set(event.nativeEvent.layout.width);
@@ -319,10 +315,9 @@ export function WorldView({ map, joystick, onMovementStart, onTileChange, onMove
         <Terrain map={map} chunks={chunks} breeze={animateScenery ? breeze : null}
           playerChunkX={Math.floor(tile.x / CHUNK_TILES)} playerChunkY={Math.floor(tile.y / CHUNK_TILES)} />
         <Buildings buildings={visibleBuildings} />
-        {light.terrainOpacity > 0 ? <View pointerEvents="none" testID="world-terrain-light"
-          style={[StyleSheet.absoluteFill, { backgroundColor: light.tint }]} /> : null}
-        {sceneryOnly ? null : <BoundaryLayer map={map} grid={grid} chunks={chunks} />}
-        {light.lanternOpacity > 0 ? <LanternLights map={map} chunks={chunks} player={tile} opacity={light.lanternOpacity} /> : null}
+        <VillageLights map={map} chunks={chunks} player={tile}>
+          {sceneryOnly ? null : <BoundaryLayer map={map} grid={grid} chunks={chunks} />}
+        </VillageLights>
         {!sceneryOnly && route && route.length > 1 ? <WalkingTrail route={route} /> : null}
 
         <Crops map={map} garden={state.life.garden} nowMs={nowMs} chunks={chunks} markerFontSize={sceneryOnly ? null : markerFontSize} />
@@ -357,6 +352,18 @@ export function WorldView({ map, joystick, onMovementStart, onTileChange, onMove
       </Animated.View>
       <View pointerEvents="none" style={styles.vignette} />
     </View>
+  );
+}
+
+function VillageLights({ children, ...props }: React.PropsWithChildren<Omit<React.ComponentProps<typeof LanternLights>, 'opacity'>>) {
+  const light = villageLighting(useVillageClock().hour);
+  return (
+    <>
+      {light.terrainOpacity > 0 ? <View pointerEvents="none" testID="world-terrain-light"
+        style={[StyleSheet.absoluteFill, { backgroundColor: light.tint }]} /> : null}
+      {children}
+      {light.lanternOpacity > 0 ? <LanternLights {...props} opacity={light.lanternOpacity} /> : null}
+    </>
   );
 }
 

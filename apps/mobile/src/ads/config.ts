@@ -18,7 +18,7 @@ export function resolveAndroidBannerId({
 }: BannerIdOptions): string | null {
   if (isDevelopment) return GOOGLE_ANDROID_TEST_BANNER_ID;
 
-  const candidate = configuredId?.trim() || PRODUCTION_ADMOB_ANDROID_BANNER_ID;
+  const candidate = configuredId?.trim() ?? '';
   if (!ADMOB_AD_UNIT_ID.test(candidate)) {
     return null;
   }

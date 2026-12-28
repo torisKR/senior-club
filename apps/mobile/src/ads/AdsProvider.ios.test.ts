@@ -10,8 +10,9 @@ const sdk = vi.hoisted(() => ({
   gatherConsent: vi.fn(),
   getConsentInfo: vi.fn(),
   showPrivacyOptionsForm: vi.fn(),
-  adsAllowed: true,
+  adsAllowed: true, enabled: true,
 }));
+vi.mock('./availability', () => ({ bannerEnabled: () => sdk.enabled }));
 vi.mock('@/billing/BillingProvider', () => ({ useAdsAllowed: () => sdk.adsAllowed }));
 vi.mock('react-native-google-mobile-ads', () => ({
   default: () => ({ initialize: sdk.initialize }),
@@ -36,6 +37,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   sdk.adsAllowed = true;
+  sdk.enabled = true;
   sdk.initialize.mockResolvedValue([]);
   root = createRoot(document.createElement('div'));
 });
@@ -45,6 +47,16 @@ afterEach(async () => {
 });
 
 describe('UMP and native AdMob initialization', () => {
+  it('stays offline even when consent would be available during suspension', async () => {
+    sdk.enabled = false;
+    await render();
+    await value.showPrivacyOptions();
+    expect(value.canRequestAds).toBe(false);
+    expect(sdk.gatherConsent).not.toHaveBeenCalled();
+    expect(sdk.showPrivacyOptionsForm).not.toHaveBeenCalled();
+    expect(sdk.initialize).not.toHaveBeenCalled();
+  });
+
   it('does not request an ad until the SDK is ready even if UMP already permits requests', async () => {
     let finishInit: () => void = () => { throw new Error('SDK not called'); };
     sdk.initialize.mockImplementation(() => new Promise<void>((resolve) => { finishInit = resolve; }));

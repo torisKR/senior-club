@@ -10,6 +10,8 @@ import { askForReviewAt } from '@/rpg/review-prompt';
 import { useWorldActive } from '@/world/use-world-active';
 
 import { useArcade } from './arcade-store';
+import { PostcardResult } from './postcard-album';
+import type { SportKey } from './postcards';
 import type { Stars } from './round-stars';
 
 const STAR_FULL = require('../../assets/game/rpg/pixel/gameui/star_full.png');
@@ -28,7 +30,7 @@ const STAR_INDEXES = [0, 1, 2] as const;
  * 한 판 결과 별점. 별이 하나씩 켜지며 효과음·진동이 따라오고, 동작 줄이기면 한 번에 보입니다.
  * 별 개수는 글자로도 읽어 주므로 색이나 모양만으로 뜻을 전하지 않습니다.
  */
-export function RoundStarsView({ stars, title, detail, celebrate = true }: { stars: Stars; title: string; detail?: string; celebrate?: boolean }) {
+export function RoundStarsView({ sport, stars, title, detail, celebrate = true }: { sport?: SportKey; stars: Stars; title: string; detail?: string; celebrate?: boolean }) {
   const reduceMotion = useReduceMotion() !== false;
   const screenActive = useWorldActive();
   const { state, triggerHaptic } = useArcade();
@@ -64,6 +66,7 @@ export function RoundStarsView({ stars, title, detail, celebrate = true }: { sta
   }, [animate, scales]);
 
   return (
+    <>
     <View style={styles.wrap} accessible accessibilityRole="summary"
       accessibilityLabel={[`${title}. 별 3개 중 ${stars}개`, detail].filter(Boolean).join('. ')}>
       {stars === 3 && lit === 3 ? (
@@ -82,6 +85,8 @@ export function RoundStarsView({ stars, title, detail, celebrate = true }: { sta
       </View>
       {detail ? <AppText variant="body" style={styles.detail}>{detail}</AppText> : null}
     </View>
+    {sport ? <PostcardResult sport={sport} celebrate={celebrate && screenActive} /> : null}
+    </>
   );
 }
 

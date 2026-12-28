@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function press(label: string) {
@@ -68,8 +69,21 @@ describe('game privacy and purchase controls', () => {
     expect(fixture.openURL).toHaveBeenCalledWith(PRIVACY_POLICY_URL);
   });
 
+  it('offers the store price again only when banners are explicitly enabled', async () => {
+    vi.stubGlobal('__DEV__', false);
+    vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('EXPO_PUBLIC_SENIOR_BANNERS', 'enabled');
+    vi.stubEnv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID', 'ca-app-pub-1111111111111111/2222222222');
+    fixture.buy.mockResolvedValue({ status: 'cancelled' });
+    await act(async () => root.render(createElement(PlusCard)));
+    await press('광고 없이 보기 · ₩1,000');
+    expect(fixture.buy).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('취소');
+  });
+
   it('lets a player restore a previous purchase without starting a new one', async () => {
     await act(async () => root.render(createElement(PlusCard)));
+    expect(container.textContent).not.toContain('광고 없이 보기');
     await press('이전에 구매했다면 복원하기');
     expect(fixture.restore).toHaveBeenCalledOnce();
     expect(fixture.buy).not.toHaveBeenCalled();

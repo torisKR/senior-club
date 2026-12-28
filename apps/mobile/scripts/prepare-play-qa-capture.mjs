@@ -5,22 +5,7 @@ import path from 'node:path';
 
 const app = JSON.parse(fs.readFileSync('app.json', 'utf8')).expo;
 const action = process.argv[2];
-if (action === 'fixture') {
-  // Public, nonfunctional stand-in: satisfies the native plugin without a real project,
-  // deployment environment or credential. It must never be used for a Play AAB.
-  const projectNumber = '123456789012';
-  fs.writeFileSync(process.env.GOOGLE_SERVICES_JSON, JSON.stringify({
-    project_info: { project_number: projectNumber, project_id: 'demo-senior-club' },
-    client: [{
-      client_info: {
-        mobilesdk_app_id: `1:${projectNumber}:android:0123456789abcdef`,
-        android_client_info: { package_name: app.android.package },
-      },
-      api_key: [{ current_key: 'QA-NOT-A-REAL-KEY' }],
-    }],
-    configuration_version: '1',
-  }), { flag: 'wx' });
-} else if (action === 'evidence') {
+if (action === 'evidence') {
   const sha = process.env.GITHUB_SHA;
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error('QA requires the full source SHA');
   const buildTools = path.join(process.env.ANDROID_HOME, 'build-tools');
@@ -63,9 +48,8 @@ if (action === 'fixture') {
     buildProfile: 'preview',
     signing: 'QA debug certificate, not Play upload or app signing',
     certificateSha256: expectedCert,
-    firebase: 'nonfunctional fixture',
   }, null, 2) + '\n', { flag: 'wx' });
   fs.writeFileSync(path.join(output, 'source-commit.txt'), sha + '\n', { flag: 'wx' });
 } else {
-  throw new Error('Expected fixture or evidence');
+  throw new Error('Expected evidence');
 }

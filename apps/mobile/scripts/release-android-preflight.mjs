@@ -66,9 +66,6 @@ function printUsage() {
   console.log(`사용법:
   pnpm release:android:preflight [--screenshot-manifest <경로>]
 
-필수 환경:
-  GOOGLE_SERVICES_JSON=<Android client google-services.json 경로>
-
 EXPO_PUBLIC_APP_ENV는 우회할 수 없도록 production으로 고정됩니다. 최종 screenshot
 manifest를 생략하면 store-listing/screenshots/final/ko-KR/manifest.json을 strict gate로 검사합니다.`);
 }

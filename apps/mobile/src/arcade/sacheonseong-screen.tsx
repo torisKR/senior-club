@@ -22,6 +22,7 @@ import {
 } from './arcade-logic';
 import { useArcade } from './arcade-store';
 import { sacheonseongStars } from './round-stars';
+import { PostcardResult } from './postcard-album';
 import { RoundStarsView } from './round-stars-view';
 import { ArcadeSaveNotice } from './arcade-save-notice';
 import { ArcadeQuickSettings } from './arcade-quick-settings';
@@ -531,7 +532,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
                         <AppText style={styles.symbolText}>{motif.symbol}</AppText>
                       </View>
                     )}
-                    {appearance.tile === 'plum' ? <View style={styles.plumTileMark} pointerEvents="none" /> : null}
+                    {appearance.tile === 'plum' ? <Image source={require('../../assets/game/rpg/pixel/postcards/plum-small.png')} accessible={false} style={styles.plumTileMark} pointerEvents="none" /> : null}
                     <View style={[styles.hanjaCorner, { backgroundColor: 'rgba(255,255,255,0.92)' }]}>
                       <AppText
                         variant="caption"
@@ -583,6 +584,7 @@ export function SacheonseongTileScreen({ storyChapter, onLeaveStory }: { storyCh
               </View>
             </View>
             <RoundSaveNotice status={roundSave.status} onRetry={roundSave.retry} />
+            <PostcardResult sport="sacheonseongClears" celebrate={completedHere && screenActive} />
             <View style={styles.stageClearCelebration}>
               {completedHere ? <View style={styles.stageClearVfx}>
                 <PixelFx name="promotion" scale={0.42} />
@@ -692,9 +694,7 @@ const styles = StyleSheet.create({
     borderWidth: 3,
   },
   plumTileMark: {
-    position: 'absolute', right: 2, bottom: 2, width: 7, height: 7,
-    backgroundColor: '#E49AA7', borderColor: '#FCF9F2', borderWidth: 1,
-    transform: [{ rotate: '45deg' }],
+    position: 'absolute', right: 0, bottom: 0, width: 8, height: 8,
   },
   tileHinted: {
     borderColor: '#C2410C',

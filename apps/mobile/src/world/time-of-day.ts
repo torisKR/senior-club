@@ -10,7 +10,7 @@ const SCHEDULE: readonly { hour: number; light: Light }[] = [
   { hour: 21, light: NIGHT }, { hour: 24, light: NIGHT },
 ];
 
-/** 기기 시각에 따른 빛. 시간대 경계에서 색과 농도가 서서히 변합니다. */
+/** 마을 시각에 따른 빛. 시간대 경계에서 색과 농도가 서서히 변합니다. */
 export function villageLighting(hour: number): { tint: string; terrainOpacity: number; lanternOpacity: number } {
   const time = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 12;
   const index = SCHEDULE.findIndex((entry) => entry.hour > time);

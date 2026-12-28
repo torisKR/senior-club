@@ -52,6 +52,13 @@ describe('RevenueCat observer without an app account', () => {
     });
   });
 
+  it('does not keep retrying an observer when no iOS key is configured', async () => {
+    mocks.platform.OS = 'ios';
+    const { syncRevenueCatPurchase } = await import('./revenuecat-observer');
+    await expect(syncRevenueCatPurchase()).resolves.toBeUndefined();
+    expect(mocks.sdk.configure).not.toHaveBeenCalled();
+  });
+
   it('blocks Expo Go before SDK work', async () => {
     mocks.constants.executionEnvironment = 'storeClient';
     const { withRevenueCat } = await import('./revenuecat');

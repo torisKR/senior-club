@@ -23,10 +23,8 @@ describe('resolveAndroidBannerId', () => {
     ).toBe('ca-app-pub-3004906966180197/1234567890');
   });
 
-  it('falls back to the production banner id when none is configured', () => {
-    expect(resolveAndroidBannerId({ configuredId: undefined, isDevelopment: false })).toBe(
-      'ca-app-pub-3004906966180197/2894786837',
-    );
+  it('does not fall back to production inventory', () => {
+    expect(resolveAndroidBannerId({ configuredId: undefined, isDevelopment: false })).toBeNull();
   });
 
   it('rejects a malformed production unit id', () => {

@@ -443,7 +443,7 @@ export function AlkkagiBoardScreen({ storyChapter, onLeaveStory }: { storyChapte
       {won || lost ? (
         <ArcadeResultSection scrollRef={screenScroll} reveal={screenActive && completedHere && !dragging && screenReader === false} animated={reduceMotion === false}>
           <Card style={won ? styles.victoryCard : styles.defeatCard}>
-            {won ? <RoundStarsView stars={alkkagiStars(alivePlayers.length)} title="대국 승리!"
+            {won ? <RoundStarsView sport="alkkagiWins" stars={alkkagiStars(alivePlayers.length)} title="대국 승리!"
               detail={`판에 남은 내 돌 ${alivePlayers.length}개`} celebrate={completedHere} /> : null}
             <AppText variant="sectionTitle" accessibilityLiveRegion="polite" style={{ color: won ? '#0E5142' : '#762E10' }}>
               {bannerText}

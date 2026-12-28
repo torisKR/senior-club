@@ -82,7 +82,9 @@ test('game release does not require or inject retired API and web origins', () =
   assert.doesNotMatch(workflow, /EXPO_PUBLIC_API_URL|EXPO_PUBLIC_WEB_URL/);
   assert.doesNotMatch(workflow, /d33totqtaqpyfs\.cloudfront\.net|senior\.toris\.kr/);
   assert.doesNotMatch(workflow, /KAKAO_NATIVE_APP_KEY|kakao-key-hashes|PLAY_APP_SIGNING_CERTIFICATE_BASE64|pnpm test:release-validators/);
-  assert.match(step('Fail if release configuration is missing'), /REQUIRED_GOOGLE_SERVICES_JSON_BASE64/);
+  assert.doesNotMatch(workflow, /GOOGLE_SERVICES_JSON|google-services|google_services/);
+  assert.match(workflow, /EXPO_PUBLIC_ANALYTICS_URL: .*vars\.EXPO_PUBLIC_ANALYTICS_URL/);
+  assert.match(step('Fail if release configuration is missing'), /direct-play-release\.py check-signing/);
   assert.match(step('Run production release preflight with final screenshot evidence'), /pnpm release:android:preflight/);
   assert.match(step('Validate published app update'), /node scripts\/validate-release-endpoints\.mjs/);
 });

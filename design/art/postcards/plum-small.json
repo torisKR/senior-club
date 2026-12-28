@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "plum-small",
+  "canvas": [
+    8,
+    8
+  ],
+  "pivot": [
+    4,
+    4
+  ],
+  "palette": {
+    "A": "#722545",
+    "H": "#FFFCDA",
+    "G": "#FFD46F",
+    "S": "#FF91A0"
+  },
+  "frames": [
+    {
+      "name": "plum-small",
+      "duration_ms": 100,
+      "rows": [
+        "...AA...",
+        ".AAHSA..",
+        "AHSSSSAA",
+        "ASSGGSHS",
+        ".ASGGSSA",
+        ".ASSSSA.",
+        ".ASAASA.",
+        "..A..A.."
+      ]
+    }
+  ]
+}

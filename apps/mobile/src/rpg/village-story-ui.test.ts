@@ -77,7 +77,9 @@ vi.mock('@/components/ui', () => {
 });
 vi.mock('@/hooks/use-effective-safe-area-insets', () => ({ useEffectiveSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }) }));
 vi.mock('@/hooks/use-app-state', () => ({ useAppState: () => ({ largeTextEnabled: false }) }));
-vi.mock('@/world/virtual-joystick', () => ({ VirtualJoystick: () => null }));
+vi.mock('@/world/virtual-joystick', () => ({
+  VirtualJoystick: ({ disabled }: { disabled: boolean }) => createElement('div', { 'data-testid': 'joystick', 'data-disabled': String(disabled) }),
+}));
 vi.mock('./exit-confirm-dialog', () => ({ ExitConfirmDialog: () => null }));
 vi.mock('./onboarding-overlay', () => ({ OnboardingOverlay: () => null }));
 vi.mock('@/world/world-view', () => ({ WorldView: () => null }));
@@ -145,6 +147,14 @@ afterEach(async () => {
 });
 
 describe('village story controls', () => {
+  it.each([['parkGolfClears', '/clubs'], ['alkkagiWins', '/events'], ['sacheonseongClears', '/chat']])('opens %s via a village stamp', async (key, route) => {
+    await mount();
+    await clickTestId('hud-journal');
+    await clickTestId('postcard-shortcut');
+    await clickTestId('stamp-' + key);
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: route, params: { storyChapter: '' } });
+  });
+
   it('keeps the six-act route and plays the optional letter to a saved keepsake', async () => {
     const goal = letterWalkingGoal('walk', 'field')!;
     mocks.saves.set('senior_club_rpg_state_v1', JSON.stringify({
@@ -291,7 +301,11 @@ describe('village story controls', () => {
     expect(container.querySelector('[data-testid="btn-close-dialogue"]')).toBeNull();
     await talkToNearby();
     expect(container.querySelector('[data-testid="btn-close-dialogue"]')).not.toBeNull();
+    const disabled = () => container.querySelector('[data-testid="joystick"]')?.getAttribute('data-disabled');
+    expect(disabled()).toBe('false');
     await clickTestId('btn-close-dialogue');
+    await clickTestId('hud-journal');
+    expect(disabled()).toBe('true');
     expect(container.querySelector('[data-testid="btn-close-dialogue"]')).toBeNull();
   });
 

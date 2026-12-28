@@ -18,9 +18,9 @@ export function AnalyticsConsentCard({ prompt = false }: { prompt?: boolean }) {
         {!prompt && <Switch accessibilityLabel="서비스 이용 분석" value={choice === 'granted'} onValueChange={choose} trackColor={{ false: theme.border, true: theme.primary }} thumbColor={theme.surface} />}
       </View>
       <AppText color="textSecondary">
-        화면 조회와 방문 횟수를 Google Analytics로 분석해 서비스를 개선합니다. 이름·전화번호·채팅 내용은 보내지 않습니다.
+        시니어클럽은 게임 개선을 위해 보고 있는 게임 화면 이름만 Cloudflare로 보내 조회 횟수를 집계합니다. 이름이나 기기 식별자는 보내지 않습니다.
       </AppText>
-      <AppText color="textSecondary">동의하지 않아도 모든 기능을 이용할 수 있어요. 설정에서 언제든 바꿀 수 있습니다.</AppText>
+      <AppText color="textSecondary">기록은 3개월간 보관합니다. 언제든 끌 수 있고, 끄면 새 전송은 멈추지만 이전 기록은 즉시 삭제되지 않습니다. 동의하지 않아도 모든 기능을 이용할 수 있습니다.</AppText>
       {prompt && <View style={{ gap: Spacing.sm }}>
         <SeniorButton label="동의하지 않음" variant="secondary" onPress={() => choose(false)} />
         <SeniorButton label="동의하고 켜기" variant="secondary" onPress={() => choose(true)} />

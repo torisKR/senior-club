@@ -24,6 +24,7 @@ const native = vi.hoisted(() => ({
   unmounts: 0,
 }));
 
+vi.mock('./availability', () => ({ bannerEnabled: () => true }));
 vi.mock('expo-router', () => ({ useIsFocused: () => native.focused }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => native.insets }));
 vi.mock('react-native', () => ({

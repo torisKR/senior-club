@@ -80,7 +80,8 @@ export function CosmeticShop() {
             <View style={styles.productIntro}>
               <View style={[styles.preview, { borderColor: product.accent }]} accessible={false}>
                 <Image source={PREVIEWS[product.slot]} style={styles.previewImage} contentFit="contain" />
-                <View style={[styles.previewMark, { backgroundColor: product.accent }]} />
+                <Image source={product.slot === 'stone' ? require('../../assets/game/rpg/pixel/postcards/silver.png')
+                  : require('../../assets/game/rpg/pixel/postcards/plum.png')} style={styles.previewMark} accessible={false} />
               </View>
               <View style={styles.copy}>
                 <AppText variant="bodyStrong">{product.name}</AppText>
@@ -118,10 +119,10 @@ export function CosmeticShop() {
 
 const styles = StyleSheet.create({
   shop: { gap: Spacing.md, borderColor: '#BE9A67', borderWidth: 2, backgroundColor: '#FCF9F2' },
-  product: { gap: Spacing.sm, padding: Spacing.md, backgroundColor: '#FFFFFF', borderColor: '#D8B384', borderWidth: 1, borderRadius: PixelRadius },
+  product: { gap: Spacing.sm, padding: Spacing.md, backgroundColor: 'rgba(255,250,233,0.93)', boxShadow: 'inset 0 2px 0 #FFFFFF, inset 0 -3px 0 #EADDBF', borderColor: '#D8B384', borderWidth: 1, borderRadius: PixelRadius },
   productIntro: { flexDirection: 'row', gap: Spacing.md, alignItems: 'center' },
   preview: { width: 80, height: 80, borderWidth: 3, borderRadius: PixelRadius, backgroundColor: '#F3EAD7', alignItems: 'center', justifyContent: 'center' },
-  previewImage: { width: 60, height: 60 },
-  previewMark: { position: 'absolute', width: 12, height: 12, right: 5, bottom: 5, borderWidth: 2, borderColor: '#FCF9F2', transform: [{ rotate: '45deg' }] },
+  previewImage: { width: 64, height: 64 },
+  previewMark: { position: 'absolute', width: 32, height: 32, right: 0, bottom: 0 },
   copy: { flex: 1, gap: 4 },
 });

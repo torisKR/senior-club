@@ -1,6 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 import {
-  AndroidConfig, withAndroidManifest, withDangerousMod, withStaticPlugin, type ConfigPlugin, type ExportedConfig,
+  AndroidConfig, withAndroidManifest, withDangerousMod,
 } from 'expo/config-plugins';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,15 +13,6 @@ const GOOGLE_ANDROID_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
 const PRODUCTION_ADMOB_ANDROID_APP_ID = 'ca-app-pub-3004906966180197~9575830978';
 const ADMOB_APP_ID = /^ca-app-pub-\d{16}~\d{10}$/;
 const WORK_DATABASE_KEEP_RULE = '-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }';
-
-const withAndroidFirebase: ConfigPlugin = (config) => {
-  // RNFirebase's public plugin adds FirebaseApp.configure() to iOS even
-  // without an iOS Firebase project. Preserve only its Android mods.
-  const iosMods = { ...(config as ExportedConfig).mods?.ios };
-  const next = withStaticPlugin(config, { plugin: '@react-native-firebase/app' }) as ExportedConfig;
-  const androidOnly: ExportedConfig = { ...next, mods: { ...next.mods, ios: iosMods } };
-  return androidOnly;
-};
 
 // Room creates this generated database through reflection during Android startup.
 const withWorkDatabaseKeepRule = (config: ExpoConfig) => withDangerousMod(config, ['android', async (mod) => {
@@ -71,16 +62,7 @@ function configuredAndroidAppId(): string {
   return GOOGLE_ANDROID_TEST_APP_ID;
 }
 
-function googleServicesFile(): string | undefined {
-  const path = process.env.GOOGLE_SERVICES_JSON?.trim();
-  if (path?.includes('\0')) {
-    throw new Error('GOOGLE_SERVICES_JSON 경로가 유효하지 않습니다.');
-  }
-  return path || undefined;
-}
-
 export default ({ config }: ConfigContext): ExpoConfig => {
-  const servicesFile = googleServicesFile();
   const iosRelease = process.env.SENIOR_CLUB_IOS_RELEASE === '1'
     ? validateIOSRelease(process.env)
     : undefined;
@@ -98,15 +80,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       ...config.android,
       ...(versionCode ? { versionCode: Number(versionCode) } : {}),
-      ...(servicesFile ? { googleServicesFile: servicesFile } : {}),
     },
     plugins: [
       ...(config.plugins ?? []),
       withBillingSafeActivity,
       withOptionalPortraitScreen,
       withWorkDatabaseKeepRule,
-      // Firebase is intentionally not configured on iOS for the first launch.
-      withAndroidFirebase,
       'expo-iap',
       [
         'react-native-google-mobile-ads',

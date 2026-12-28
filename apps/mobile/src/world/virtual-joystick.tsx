@@ -73,7 +73,7 @@ export function VirtualJoystick({
   const gesture = useMemo(() => Gesture.Pan()
     .enabled(!disabled)
     .maxPointers(1)
-    .minDistance(1)
+    .minDistance(0)
     .shouldCancelWhenOutside(false)
     .onBegin(({ x, y }) => {
       'worklet';
@@ -136,7 +136,7 @@ export function VirtualJoystick({
           accessibilityRole="adjustable"
           accessibilityState={{ disabled }}
           accessibilityLabel="이동 조이스틱"
-          accessibilityHint="원하는 방향으로 끌고 있으면 걷습니다. 화면 읽기 도구의 동작 메뉴에서 방향을 선택하면 한 칸 이동합니다."
+          accessibilityHint="마을 어디든 손을 대고 원하는 방향으로 끌면 걷습니다. 화면 읽기 도구의 동작 메뉴에서 방향을 선택하면 한 칸 이동합니다."
           accessibilityActions={(Object.keys(DELTAS) as StepDirection[]).map((name) => ({ name, label: DELTAS[name].label }))}
           onAccessibilityAction={onAccessibilityAction}>
           <Animated.View pointerEvents="none" style={[styles.thumb, thumbStyle]} />

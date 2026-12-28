@@ -74,61 +74,6 @@ function readIntrospectedConfig() {
   }
 }
 
-function validateProductionFcmClient(config) {
-  if (process.env.EXPO_PUBLIC_APP_ENV !== 'production') {
-    pass('개발 검증에서는 Firebase Android client file 검사를 건너뜁니다.');
-    return;
-  }
-
-  const configuredPath = config.android?.googleServicesFile;
-  if (typeof configuredPath !== 'string' || configuredPath.trim().length === 0) {
-    fail('production 빌드에는 package와 일치하는 Firebase Android client 파일의 경로 GOOGLE_SERVICES_JSON이 필요합니다.');
-    return;
-  }
-
-  const absolutePath = path.isAbsolute(configuredPath)
-    ? configuredPath
-    : path.resolve(root, configuredPath);
-  let document;
-  let file;
-  try {
-    file = fs.openSync(absolutePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    const stats = fs.fstatSync(file);
-    if (!stats.isFile() || stats.size === 0 || stats.size > 1_048_576) {
-      fail('GOOGLE_SERVICES_JSON은 1MB 이하의 비어 있지 않은 파일이어야 합니다.');
-      return;
-    }
-    document = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    fail('GOOGLE_SERVICES_JSON 파일을 읽거나 JSON으로 해석할 수 없습니다.');
-    return;
-  } finally {
-    if (file !== undefined) fs.closeSync(file);
-  }
-
-  if (document?.type === 'service_account' || typeof document?.private_key === 'string') {
-    fail('Firebase Admin 서비스 계정이 아니라 Android client google-services.json을 사용해야 합니다.');
-    return;
-  }
-
-  const androidClients = asArray(document?.client).filter(
-    (client) =>
-      client?.client_info?.android_client_info?.package_name === expectedPackage &&
-      typeof client?.client_info?.mobilesdk_app_id === 'string' &&
-      client.client_info.mobilesdk_app_id.length > 0,
-  );
-  if (
-    typeof document?.project_info?.project_number !== 'string' ||
-    document.project_info.project_number.length === 0 ||
-    androidClients.length === 0
-  ) {
-    fail(`GOOGLE_SERVICES_JSON에 ${expectedPackage} Android client가 없습니다.`);
-    return;
-  }
-
-  pass(`production Firebase Android client=${expectedPackage}`);
-}
-
 let config;
 try {
   config = readIntrospectedConfig();
@@ -143,7 +88,9 @@ if (!manifest) {
   process.exit(1);
 }
 
-validateProductionFcmClient(config);
+if (config.android?.googleServicesFile) {
+  fail('Android 분석에 Google 서비스 파일을 포함할 수 없습니다.');
+}
 
 const manifestAttributes = attributes(manifest);
 const configuredPackage = config.android?.package;

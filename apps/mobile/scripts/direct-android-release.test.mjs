@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { getExpoExportViolation } from './validate-android-exports.mjs';
@@ -35,16 +34,15 @@ test('Expo manifest requires the launcher but not the retired Kakao callback', (
 
 test('production manifest does not depend on unused community origins and keeps native checks', () => {
   const mobileRoot = path.resolve(import.meta.dirname, '..');
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'senior-club-manifest-test-'));
-  const servicesFile = path.join(directory, 'google-services.json');
   const env = {
     ...process.env,
     CI: '1',
     EXPO_NO_DOTENV: '1',
     EXPO_PUBLIC_APP_ENV: 'production',
     KAKAO_NATIVE_APP_KEY: '0'.repeat(32), // Test fixture only; never an actual key.
-    GOOGLE_SERVICES_JSON: servicesFile,
   };
+  delete env.GOOGLE_SERVICES_JSON;
+  delete env.EXPO_PUBLIC_ANALYTICS_URL;
   delete env.EXPO_PUBLIC_API_URL;
   delete env.EXPO_PUBLIC_WEB_URL;
   const run = (overrides = {}) => spawnSync(process.execPath, ['scripts/validate-android-manifest.mjs'], {
@@ -54,31 +52,25 @@ test('production manifest does not depend on unused community origins and keeps 
     timeout: 60_000,
   });
 
-  try {
-    fs.writeFileSync(servicesFile, JSON.stringify({
-      project_info: { project_number: '123456789' },
-      client: [{ client_info: { mobilesdk_app_id: 'fixture-app-id', android_client_info: { package_name: 'com.toris.seniorclub' } } }],
-    }));
-    for (const overrides of [{}, { EXPO_PUBLIC_API_URL: 'not-a-url', EXPO_PUBLIC_WEB_URL: 'not-a-url' }]) {
-      const result = run(overrides);
-      assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error));
-      assert.match(result.stdout, /production Firebase Android client=com\.toris\.seniorclub/);
-      assert.match(result.stdout, /android:allowBackup=false/);
-      assert.match(result.stdout, /활성 Android 권한/);
-    }
-
-    const linkedServices = path.join(directory, 'linked-services.json');
-    fs.symlinkSync(servicesFile, linkedServices);
-    const symlinkResult = run({ GOOGLE_SERVICES_JSON: linkedServices });
-    assert.notEqual(symlinkResult.status, 0);
-    assert.match(symlinkResult.stderr, /GOOGLE_SERVICES_JSON 파일을 읽거나 JSON으로 해석할 수 없습니다/);
-
-    fs.writeFileSync(servicesFile, JSON.stringify({ type: 'service_account', private_key: 'fixture' }));
-    const invalidServices = run();
-    assert.notEqual(invalidServices.status, 0);
-    assert.match(invalidServices.stderr, /서비스 계정/);
-
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+  for (const overrides of [{}, { EXPO_PUBLIC_API_URL: 'not-a-url', EXPO_PUBLIC_WEB_URL: 'not-a-url',
+    GOOGLE_SERVICES_JSON: 'ignored-missing-file', EXPO_PUBLIC_ANALYTICS_URL: 'https://collector.example.test/v1/senior-club/events' }]) {
+    const result = run(overrides);
+    assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error));
+    assert.match(result.stdout, /Android package=com\.toris\.seniorclub/);
+    assert.match(result.stdout, /android:allowBackup=false/);
+    assert.match(result.stdout, /활성 Android 권한/);
   }
+});
+
+test('Android 13–15 keeps the BackHandler path for closing activities and confirming exit', () => {
+  const result = spawnSync(process.execPath, ['scripts/introspect-android.mjs'], {
+    cwd: path.resolve(import.meta.dirname, '..'),
+    env: { ...process.env, CI: '1', EXPO_NO_DOTENV: '1' },
+    encoding: 'utf8', timeout: 60_000, maxBuffer: 20 * 1024 * 1024,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.android.predictiveBackGestureEnabled, false);
+  const app = config._internal.modResults.android.manifest.manifest.application[0];
+  assert.equal(app.$['android:enableOnBackInvokedCallback'], 'false');
 });

@@ -116,6 +116,18 @@ it('ignores a second touch and clears the input when the joystick unmounts', asy
   expect(mocks.listener).toBeNull();
 });
 
+it.each([[4, 5], [210, 280], [355, 630]])('walks from any free point (%i,%i) and stops on release', async (x, y) => {
+  const { VirtualJoystick } = await import('./virtual-joystick');
+  const { vector } = movementVector();
+  await act(async () => root.render(createElement(VirtualJoystick, { vector, onStep: vi.fn() })));
+  mocks.pan.onBegin!(touch(x, y));
+  const direction = x > 300 ? -1 : 1;
+  mocks.pan.onUpdate!(touch(x + 40 * direction, y));
+  expect(vector.get().x).toBe(direction);
+  mocks.pan.onFinalize!(undefined, true);
+  expect(vector.get()).toEqual({ x: 0, y: 0 });
+});
+
 it('uses coordinates relative to the gesture area and rests bottom-left on release', async () => {
   const { VirtualJoystick } = await import('./virtual-joystick');
   const { vector } = movementVector();

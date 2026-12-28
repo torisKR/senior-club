@@ -123,7 +123,7 @@ function StoneFace({ stone, diameter, celadon, art }: { stone: AlkkagiStone; dia
       <AppText style={[styles.stoneLabel, mine ? styles.playerStoneLabel : styles.enemyStoneLabel]}>
         {mine ? '★' : '◎'}{stone.id.slice(1)}
       </AppText>
-      {mine && celadon ? <View testID={`celadon-stone-decoration-${stone.id}`} style={styles.celadonStoneMark} /> : null}
+      {mine && celadon ? <Image source={require('../../assets/game/rpg/pixel/postcards/silver.png')} accessible={false} testID={`celadon-stone-decoration-${stone.id}`} style={styles.celadonStoneMark} /> : null}
     </>
   );
 }
@@ -360,9 +360,7 @@ const styles = StyleSheet.create({
   enemyStoneLabel: { color: '#182620' },
   celadonStone: { borderWidth: 2, borderColor: '#87CFB9' },
   celadonStoneMark: {
-    position: 'absolute', right: 6, top: 5, width: 8, height: 8,
-    backgroundColor: '#DDF7EC', borderColor: '#176C62', borderWidth: 1,
-    transform: [{ rotate: '45deg' }],
+    position: 'absolute', right: 1, top: 1, width: 16, height: 16,
   },
   selectedShooterRing: { borderWidth: 3.5, borderColor: '#F0BF4F' },
   selectedTargetRing: { borderWidth: 3.5, borderColor: '#C2410C', borderStyle: 'dashed' },

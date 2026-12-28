@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 
+import { AnalyticsProvider } from '@/analytics/analytics-provider';
 import { ArcadeProvider } from '@/arcade/arcade-store';
 import { GameHeader } from '@/components/game/game-header';
 import { GameSkinProvider } from '@/components/game/game-skin';
@@ -23,7 +24,7 @@ export default function GameLayout() {
     <GameSkinProvider value>
       <RpgProvider>
         <RpgStorageGate>
-          <ArcadeProvider>
+          <AnalyticsProvider><ArcadeProvider>
             <Stack
               screenOptions={{
                 header: (props) => <GameHeader {...props} />,
@@ -34,7 +35,7 @@ export default function GameLayout() {
                 <Stack.Screen key={name} name={name} options={{ title }} />
               ))}
             </Stack>
-          </ArcadeProvider>
+          </ArcadeProvider></AnalyticsProvider>
         </RpgStorageGate>
       </RpgProvider>
     </GameSkinProvider>

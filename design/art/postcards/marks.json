@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "name": "postcard-marks",
+  "canvas": [
+    16,
+    16
+  ],
+  "pivot": [
+    8,
+    8
+  ],
+  "palette": {
+    "A": "#402C34",
+    "H": "#FFFCDA",
+    "G": "#FFD46F",
+    "I": "#F19746",
+    "R": "#A53058",
+    "K": "#F35B46",
+    "S": "#FF96AC",
+    "M": "#6BB68C",
+    "C": "#86E5E2"
+  },
+  "frames": [
+    {
+      "name": "morning",
+      "duration_ms": 100,
+      "rows": [
+        ".......GG.......",
+        "..I....GG....I..",
+        "..GI........IG..",
+        "......GGGG......",
+        ".....GHHHHG.....",
+        "....GHHHHGGI....",
+        "..IIHHHGGGGI....",
+        "....IIGGGII.....",
+        ".HHHHHHHHHHHHHH.",
+        ".....GGGGGG.....",
+        "...IIIIIII..II..",
+        "......HHH.......",
+        "....GGGGGG......",
+        ".......GG.......",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "name": "midday",
+      "duration_ms": 100,
+      "rows": [
+        ".......GG.......",
+        "..G....GG....G..",
+        "..GG........GG..",
+        "...G..IIII..G...",
+        ".....IGHHGI.....",
+        "....IGHHGGGI....",
+        "....IHHGGGGI....",
+        ".GG.IGGGGGGI.GG.",
+        ".GG.IGGGGGGI.GG.",
+        "....IGGGGGII....",
+        "....IIGGGIII....",
+        ".....IIIIII.....",
+        "...G........G...",
+        "..GG...GG...GG..",
+        "..G....GG....G..",
+        ".......GG......."
+      ]
+    },
+    {
+      "name": "evening",
+      "duration_ms": 100,
+      "rows": [
+        ".....GGGG.......",
+        "....GHHG....H...",
+        "...GHHG....HHH..",
+        "..GHHG......H...",
+        "..GHG...........",
+        "..GHG....H......",
+        ".IGHG...HHH.....",
+        ".IGHHG...H......",
+        ".IGHHG.......G..",
+        "..IGHHG.....GG..",
+        "..IGGHHGGGGGGI..",
+        "...IGGGGGGGGI...",
+        "....IIIGGGII....",
+        ".......III......",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "name": "plum",
+      "duration_ms": 100,
+      "rows": [
+        "......AAAA......",
+        ".....AHHSSA.....",
+        ".....AHSSSA.....",
+        "..AA.AHSSRA.AA..",
+        ".AHHAASRRSAASHA.",
+        ".AHSSSRGGRSSSSA.",
+        ".ASSSRGHHGRSSRA.",
+        "..ARRRGHHGRRRA..",
+        "..ASSRRGGRRSSA..",
+        ".AHSSSSRRSSHSSA.",
+        ".ASSSSRAARSSSRA.",
+        ".ARRRRA..ARRRRA.",
+        "..AAAA....AAAA..",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "name": "silver",
+      "duration_ms": 100,
+      "rows": [
+        ".......AA.......",
+        "......AHHA......",
+        "......AHCA......",
+        "..H...AHCA...H..",
+        ".....ACHCCA.....",
+        "....ACHHHCCA....",
+        ".AAACHHHHHCCAAA.",
+        ".AHHHHHHHCCCCCA.",
+        ".ACCCCCHHCCCCCA.",
+        ".AAACCCCHCCCAAA.",
+        "....ACCHHCCA....",
+        ".....ACCHCA.....",
+        "..H...AHCA...H..",
+        "......AHCA......",
+        "......AHHA......",
+        ".......AA......."
+      ]
+    },
+    {
+      "name": "flag",
+      "duration_ms": 100,
+      "rows": [
+        "...AA...........",
+        "..AHHA..........",
+        "...AAKKK........",
+        "...AHKKKKKK.....",
+        "...AHRRRKKKKK...",
+        "...AHRRRRRKKKK..",
+        "...AHKKKKKKK....",
+        "...AHKKKK.......",
+        "...AH...........",
+        "...AH...........",
+        "...AH....HHH....",
+        "...AH...HHHHC...",
+        "..MAHM...CCC....",
+        "..MMMM..MM......",
+        ".MMMMMMMMMMMM...",
+        "................"
+      ]
+    }
+  ]
+}

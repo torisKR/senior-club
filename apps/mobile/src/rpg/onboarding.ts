@@ -87,8 +87,8 @@ export interface TutorialCopy {
 const COPY: Record<'move' | 'gym' | 'parkgolf', TutorialCopy> = {
   move: {
     title: '마을을 한 걸음',
-    body: '왼쪽 아래 동그란 조이스틱을 원하는 방향으로 끌고 있으면 걸어갑니다.',
-    hint: '가는 길에 이장님과 인사를 나눠도 좋습니다.',
+    body: '마을 어디든 손을 대고 가고 싶은 쪽으로 끌어 보세요.',
+    hint: '손을 떼면 멈춰요.',
   },
   gym: {
     title: '아침 체조',

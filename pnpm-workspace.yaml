@@ -2,7 +2,6 @@ packages:
   - "apps/mobile"
 
 allowBuilds:
-  '@firebase/util': true
   esbuild: true
   protobufjs: true
   sharp: true

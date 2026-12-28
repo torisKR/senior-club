@@ -202,7 +202,7 @@ export function ParkGolfBoard(props: ParkGolfBoardProps) {
               },
             ]}>
             <Image source={PUTTER_HEAD} style={styles.fill} contentFit="contain" accessible={false} />
-            {props.nacrePutter ? <View testID="nacre-putter-decoration" style={styles.nacrePutterDecoration} /> : null}
+            {props.nacrePutter ? <Image source={require('../../assets/game/rpg/pixel/postcards/plum.png')} accessible={false} testID="nacre-putter-decoration" style={styles.nacrePutterDecoration} /> : null}
           </View>
         ) : null}
 
@@ -277,9 +277,7 @@ const styles = StyleSheet.create({
   },
   fill: { width: '100%', height: '100%' },
   nacrePutterDecoration: {
-    position: 'absolute', right: 4, top: 9, width: 13, height: 13,
-    backgroundColor: '#D55D79', borderWidth: 2, borderColor: '#FCF9F2',
-    transform: [{ rotate: '45deg' }],
+    position: 'absolute', right: 4, top: 9, width: 16, height: 16,
   },
   golfBall: {
     position: 'absolute', zIndex: 2, width: 32, height: 32, marginLeft: -16, marginTop: -16,

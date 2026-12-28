@@ -9,7 +9,7 @@ const ios = join(__dirname, '..');
 const expo = require('../../app.json').expo;
 
 const config = validateIOSRelease(process.env);
-const version = "0.2.3";
+const version = "0.3.0";
 const build = process.env.SENIOR_CLUB_IOS_BUILD_NUMBER || process.env.CI_BUILD_NUMBER || expo.ios.buildNumber;
 if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[1-9][0-9]*(?:\.[0-9]+){0,2}$/.test(build)) {
   throw new Error('Invalid iOS marketing version or build number');

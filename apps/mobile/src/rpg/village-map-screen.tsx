@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from 'react-native';
 
 import { HomeBannerAd } from '@/ads/HomeBannerAd';
+import { PostcardAlbum } from '@/arcade/postcard-album';
 import { useArcade } from '@/arcade/arcade-store';
 import { ArcadeSaveNotice } from '@/arcade/arcade-save-notice';
 import { FocusedBackgroundAudio } from '@/audio/focused-background-audio';
@@ -27,6 +28,7 @@ import { walkingDestinations, type WalkingGoal } from '@/world/hud/walking-desti
 import { walkingDirection, walkingRoutesTo } from '@/world/hud/walking-route';
 import { getMap, MAP_IDS, regionName, type MapId } from '@/world/maps';
 import { boundaryNameAt } from '@/world/render/boundary-edges';
+import { useVillageClock, VillageClockProvider } from '@/world/village-clock-context';
 import { VirtualJoystick } from '@/world/virtual-joystick';
 import { WorldView } from '@/world/world-view';
 import { useWorldActivities, type WorldAction } from '@/world/world-activities';
@@ -55,7 +57,11 @@ import { hud } from './village-hud-styles';
 import { villageStyles as styles } from './village-styles';
 import { AMBIENCE_REST_SHORE, AMBIENCE_REST_WIND, BGM_CLUB_LOUNGE } from '@/audio/bgm';
 
-const MASTER_BADGE = require('../../assets/game/rpg/pixel/ui/badge_master.png');
+const CLOCK_ART = [
+  require('../../assets/game/rpg/pixel/postcards/morning.png'),
+  require('../../assets/game/rpg/pixel/postcards/midday.png'),
+  require('../../assets/game/rpg/pixel/postcards/evening.png'),
+];
 const HUD_BAG = require('../../assets/game/rpg/pixel/hud/bag.png');
 const HUD_STORY = require('../../assets/game/rpg/pixel/hud/story.png');
 const HUD_MENU = require('../../assets/game/rpg/pixel/hud/menu.png');
@@ -79,7 +85,45 @@ function offlineDuration(seconds: number): string {
   return minutes > 0 ? `${minutes}분` : `${Math.floor(seconds)}초`;
 }
 
+function VillageStatus({ rankLabel, vitality, acorns, heartWarmth, maxVitality, setStatusHeight }: {
+  rankLabel: string; vitality: number; acorns: number; heartWarmth: number; maxVitality: number;
+  setStatusHeight: (height: number) => void;
+}) {
+  const clock = useVillageClock();
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const subscription = AccessibilityInfo.addEventListener?.('screenReaderChanged', setReading);
+    void AccessibilityInfo.isScreenReaderEnabled?.().then(value => { if (live) setReading(value); }).catch(() => undefined);
+    return () => { live = false; subscription?.remove(); };
+  }, []);
+  return (
+    <View pointerEvents={reading ? 'auto' : 'none'} style={hud.statusCard} onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)} accessible
+      accessibilityLabel={`${clock.label}, ${rankLabel}, 활력 ${vitality}, 도토리 ${acorns}개, 마음 온도 ${heartWarmth}도`}>
+      <View style={hud.statusHeader}>
+        <Image source={CLOCK_ART[clock.phase]} accessible={false} style={hud.badge} contentFit="contain" />
+        <AppText variant="caption" numberOfLines={1} style={[hud.rankText, { flexShrink: 1 }]}>{rankLabel}</AppText>
+        <View>
+          <AppText variant="caption" style={hud.locationText}>{clock.label}</AppText>
+          <View style={{ height: 3, backgroundColor: '#496451' }}>
+            <View style={{ height: 3, backgroundColor: ['#FFD187', '#ACEDCD', '#FF9B80'][clock.phase],
+              width: `${Math.max(3, Math.round(clock.progress * 100))}%` }} />
+          </View>
+        </View>
+      </View>
+      <View style={hud.barTrack}>
+        <View style={[hud.barFill, { width: `${Math.round((vitality / maxVitality) * 100)}%` }]} />
+      </View>
+      <HudStats vitality={vitality} acorns={acorns} warmth={heartWarmth} />
+    </View>
+  );
+}
+
 export function VillageMapScreen() {
+  return <VillageClockProvider><VillageScene /></VillageClockProvider>;
+}
+
+function VillageScene() {
   const router = useRouter();
   const reduceMotion = useReduceMotion();
   const fadeTransition = reduceMotion === false ? 'fade' : 'none';
@@ -476,18 +520,9 @@ export function VillageMapScreen() {
   // 타일 이동이 상태 숫자나 메뉴 버튼까지 다시 그리게 하지 않습니다.
   const topHud = useMemo(() => (
     <View pointerEvents="box-none" style={[hud.top, { paddingTop: insets.top + Spacing.sm }]}>
-      <View style={hud.statusCard} onLayout={(event) => setStatusHeight(event.nativeEvent.layout.height)} accessible
-        accessibilityLabel={`${rankLabel}, 활력 ${vitality}, 도토리 ${acorns}개, 마음 온도 ${heartWarmth}도`}>
-        <View style={hud.statusHeader}>
-          <Image source={MASTER_BADGE} style={hud.badge} contentFit="contain" />
-          <AppText variant="caption" style={hud.rankText}>{rankLabel}</AppText>
-        </View>
-        <View style={hud.barTrack}>
-          <View style={[hud.barFill, { width: `${Math.round((vitality / maxVitality) * 100)}%` }]} />
-        </View>
-        <HudStats vitality={vitality} acorns={acorns} warmth={heartWarmth} />
-      </View>
-      <View style={{ gap: hudGap }}>
+      <VillageStatus rankLabel={rankLabel} vitality={vitality} acorns={acorns} heartWarmth={heartWarmth}
+        maxVitality={maxVitality} setStatusHeight={setStatusHeight} />
+      <View pointerEvents="box-none" style={{ gap: hudGap }}>
         <HudButton wide={wideHud} iconSize={hudIconSize} testID="hud-journal" icon={HUD_BAG} label="가방" onPress={() => setSheet('journal')} />
         <HudButton wide={wideHud} iconSize={hudIconSize} testID="btn-open-story-cutscene" icon={HUD_STORY} label="이야기" onPress={() => setStoryModalOpen(true)} />
         <HudButton wide={wideHud} iconSize={hudIconSize} testID="hud-menu" icon={HUD_MENU} label="메뉴" onPress={() => setSheet('menu')} />
@@ -909,6 +944,7 @@ export function VillageMapScreen() {
             ) : null}
             <Pressable
               testID="btn-world-action"
+              pointerEvents={worldAction || canChoose ? 'auto' : 'none'}
               accessibilityRole="button"
               accessibilityLabel={worldAction ? worldAction.label.replace(/\s+/g, ' ') : canChoose
                 ? `활동 ${availableActions.length}가지 선택: ${choices.map((item) => item.label.replace(/\s+/g, ' ')).join(', ')}`
@@ -998,11 +1034,15 @@ export function VillageMapScreen() {
                             variant={state.stats.dailyMedicationTaken ? 'secondary' : 'accent'} onPress={() => { setSheet(null); handleTakeMedication(); }} />
                         </View>
                       </View>
+                      <SeniorButton testID="postcard-shortcut" label="마을 엽서 모으기" variant="secondary" onPress={() => selectJournalTab('album')} />
                       <OutingPanel nowMs={activities.nowMs} onGuide={startGuidance} />
                     </>
                   ) : null}
                   {journalTab === 'dex' ? <DexPanel nowMs={activities.nowMs} onGuide={startGuidance} /> : null}
-                  {journalTab === 'album' ? <AlbumPanel onGuide={startGuidance} /> : null}
+                  {journalTab === 'album' ? <>
+                    <PostcardAlbum onPlay={route => { setSheet(null); enterPlace(route); }} />
+                    <AlbumPanel onGuide={startGuidance} />
+                  </> : null}
                   {journalTab === 'diary' ? <JournalPanel onNotice={setActionNotice} /> : null}
                   <HomeBannerAd />
                 </>

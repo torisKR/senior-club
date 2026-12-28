@@ -13,9 +13,10 @@ export async function recordRevenueCatIOSPurchase(productId: string): Promise<vo
   await withRevenueCat(async (sdk) => { if (sdk) await sdk.recordPurchase(productId); });
 }
 
-/** Only invoked after a purchase or a user-initiated restore, never on every launch. */
+/** Purchase, explicit restore, or retry of a previously unsuccessful sync. */
 export async function syncRevenueCatPurchase(): Promise<void> {
   await withRevenueCat(async (sdk) => {
+    // No observer is configured for this build. Only transport failures need retries.
     if (!sdk) return;
     if (Platform.OS === 'ios') await sdk.syncPurchasesForResult();
     else await sdk.syncPurchases();

@@ -7,7 +7,6 @@ import { useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AdsProvider } from '@/ads/AdsProvider';
-import { AnalyticsProvider } from '@/analytics/analytics-provider';
 import { AppBillingProvider } from '@/billing/AppBillingProvider';
 import { AppStateProvider } from '@/context/app-state';
 import { BrandColors, Colors, FontWeights } from '@/constants/theme';
@@ -66,7 +65,7 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AppStateProvider>
         <AppBillingProvider>
-          <AnalyticsProvider><AdsProvider>
+          <AdsProvider>
             <ThemeProvider value={colorScheme === 'dark' ? darkNavigationTheme : lightNavigationTheme}>
               <Stack
                 screenOptions={{
@@ -86,7 +85,7 @@ export default function RootLayout() {
               </Stack>
               <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
             </ThemeProvider>
-          </AdsProvider></AnalyticsProvider>
+          </AdsProvider>
         </AppBillingProvider>
       </AppStateProvider>
     </GestureHandlerRootView>

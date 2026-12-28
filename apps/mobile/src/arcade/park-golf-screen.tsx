@@ -418,7 +418,7 @@ export function ParkGolfArcadeScreen({ storyChapter, onLeaveStory }: { storyChap
               </>
             ) : (
               <>
-                <RoundStarsView stars={parkGolfStars({ strokes, par: hole.par })} title={strokes === 1 ? '홀인원!' : '홀컵 골인!'}
+                <RoundStarsView sport="parkGolfClears" stars={parkGolfStars({ strokes, par: hole.par })} title={strokes === 1 ? '홀인원!' : '홀컵 골인!'}
                   detail={`기준 ${hole.par}타 · 내 기록 ${strokes}타`} celebrate={completedHere} />
                 <View accessible accessibilityLabel={[resultBanner, recordLine].filter(Boolean).join('. ')} accessibilityLiveRegion="polite">
                   <AppText variant="sectionTitle" style={{ color: '#0E5142' }}>{resultBanner}</AppText>

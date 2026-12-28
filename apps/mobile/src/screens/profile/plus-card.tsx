@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { bannerEnabled } from '@/ads/availability';
 import { useBilling } from '@/billing/BillingProvider';
 import type { PurchaseOutcome, RestoreOutcome } from '@/billing/remove-ads';
 import { describeFailure, purchaseStoreName } from '@/billing/purchase-copy';
@@ -34,6 +35,7 @@ function describeRestore(outcome: RestoreOutcome): string {
 
 export function PlusCard() {
   const billing = useBilling();
+  const selling = bannerEnabled();
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -66,7 +68,7 @@ export function PlusCard() {
         <View style={{ gap: Spacing.xs }}>
           <AppText variant="sectionTitle">시니어클럽 플러스</AppText>
           <AppText color="textSecondary">
-            한 번 결제하면 배너 광고가 사라집니다. 마을과 세 가지 놀이는 무료로 즐길 수 있어요.
+            {selling ? '한 번 결제하면 배너 광고가 사라집니다. 마을과 세 가지 놀이는 무료로 즐길 수 있어요.' : '현재 배너 광고가 없어 새 구매는 쉬고 있어요.'}
           </AppText>
         </View>
 
@@ -79,7 +81,7 @@ export function PlusCard() {
             }}>
             <AppText variant="bodyStrong">광고 없는 이용을 사용 중이에요.</AppText>
           </View>
-        ) : (
+        ) : selling ? (
           <SeniorButton
             testID="plus-buy"
             label={busy ? '진행 중…' : billing.price ? `광고 없이 보기 · ${billing.price}` : billing.priceLoaded ? '상품을 불러올 수 없어요' : '가격 확인 중…'}
@@ -88,9 +90,9 @@ export function PlusCard() {
             onPress={() => void runPurchase()}
             accessibilityHint={`${store}에서 한 번 결제하면 배너 광고가 사라집니다`}
           />
-        )}
+        ) : null}
 
-        {!billing.owned && billing.priceLoaded && !billing.price ? (
+        {selling && !billing.owned && billing.priceLoaded && !billing.price ? (
           <SeniorButton
             testID="plus-retry-price"
             label="상품 다시 확인하기"

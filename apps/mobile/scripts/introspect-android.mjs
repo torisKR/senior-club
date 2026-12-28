@@ -8,7 +8,7 @@ const { getPrebuildConfigAsync } = expoRequire('@expo/prebuild-config');
 const { compileModsAsync } = expoRequire('@expo/config-plugins');
 
 // Expo's config CLI compiles both platforms. Android validation must not require
-// an unrelated iOS Firebase plist or execute iOS mods.
+// iOS configuration or execute iOS mods.
 process.env.NODE_ENV = 'development';
 expoRequire('@expo/env').load(root, { silent: true });
 console.log = () => {};

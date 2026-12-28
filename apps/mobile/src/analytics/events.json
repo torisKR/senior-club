@@ -1,0 +1,10 @@
+[
+  {"event":"screen_view","params":{"screen_name":"home"}},
+  {"event":"screen_view","params":{"screen_name":"park_golf"}},
+  {"event":"screen_view","params":{"screen_name":"alkkagi"}},
+  {"event":"screen_view","params":{"screen_name":"sacheonseong"}},
+  {"event":"screen_view","params":{"screen_name":"master_hall"}},
+  {"event":"screen_view","params":{"screen_name":"house"}},
+  {"event":"screen_view","params":{"screen_name":"jegi"}},
+  {"event":"screen_view","params":{"screen_name":"stones"}}
+]

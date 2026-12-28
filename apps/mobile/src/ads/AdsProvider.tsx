@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import mobileAds, {
-  AdsConsent,
-  AdsConsentPrivacyOptionsRequirementStatus,
-} from 'react-native-google-mobile-ads';
+import type { AdsConsent } from 'react-native-google-mobile-ads';
+import { bannerEnabled } from './availability';
 
 import { useAdsAllowed } from '@/billing/BillingProvider';
 
@@ -19,13 +17,15 @@ const AdsContext = createContext<AdsContextValue>({
 });
 
 export function AdsProvider({ children }: React.PropsWithChildren): React.ReactElement {
-  const adsAllowed = useAdsAllowed();
+  const eligible = useAdsAllowed();
+  const adsAllowed = bannerEnabled() && eligible;
   const [consentCanRequest, setConsentCanRequest] = useState(false);
   const [privacyOptionsRequired, setPrivacyOptionsRequired] = useState(false);
   const initialization = useRef<Promise<unknown> | null>(null);
   const canRequestAds = adsAllowed && consentCanRequest;
 
   const startSdk = useCallback(async () => {
+    const { default: mobileAds } = await import('react-native-google-mobile-ads');
     initialization.current ??= mobileAds().initialize().catch((error: unknown) => {
       initialization.current = null;
       throw error;
@@ -34,11 +34,8 @@ export function AdsProvider({ children }: React.PropsWithChildren): React.ReactE
   }, []);
 
   const applyConsent = useCallback(
-    (info: Awaited<ReturnType<typeof AdsConsent.getConsentInfo>>) => {
-      setPrivacyOptionsRequired(
-        info.privacyOptionsRequirementStatus ===
-          AdsConsentPrivacyOptionsRequirementStatus.REQUIRED,
-      );
+    (info: Awaited<ReturnType<typeof AdsConsent.getConsentInfo>>, required: string) => {
+      setPrivacyOptionsRequired(info.privacyOptionsRequirementStatus === required);
       return info.canRequestAds;
     },
     [],
@@ -52,6 +49,8 @@ export function AdsProvider({ children }: React.PropsWithChildren): React.ReactE
     let live = true;
 
     const initialize = async () => {
+      const { AdsConsent, AdsConsentPrivacyOptionsRequirementStatus } = await import('react-native-google-mobile-ads');
+      if (!live) return;
       let consent;
       try {
         consent = await AdsConsent.gatherConsent();
@@ -60,7 +59,7 @@ export function AdsProvider({ children }: React.PropsWithChildren): React.ReactE
         consent = await AdsConsent.getConsentInfo();
       }
       if (!live) return;
-      if (!applyConsent(consent)) {
+      if (!applyConsent(consent, AdsConsentPrivacyOptionsRequirementStatus.REQUIRED)) {
         setConsentCanRequest(false);
         return;
       }
@@ -75,9 +74,11 @@ export function AdsProvider({ children }: React.PropsWithChildren): React.ReactE
   }, [adsAllowed, applyConsent, startSdk]);
 
   const showPrivacyOptions = useCallback(async () => {
+    if (!adsAllowed) return;
+    const { AdsConsent, AdsConsentPrivacyOptionsRequirementStatus } = await import('react-native-google-mobile-ads');
     setConsentCanRequest(false);
     const consent = await AdsConsent.showPrivacyOptionsForm();
-    const allowed = applyConsent(consent);
+    const allowed = applyConsent(consent, AdsConsentPrivacyOptionsRequirementStatus.REQUIRED);
     if (adsAllowed && allowed) {
       await startSdk();
       setConsentCanRequest(true);
@@ -85,8 +86,8 @@ export function AdsProvider({ children }: React.PropsWithChildren): React.ReactE
   }, [adsAllowed, applyConsent, startSdk]);
 
   const value = useMemo(
-    () => ({ canRequestAds, privacyOptionsRequired, showPrivacyOptions }),
-    [canRequestAds, privacyOptionsRequired, showPrivacyOptions],
+    () => ({ canRequestAds, privacyOptionsRequired: adsAllowed && privacyOptionsRequired, showPrivacyOptions }),
+    [adsAllowed, canRequestAds, privacyOptionsRequired, showPrivacyOptions],
   );
 
   return <AdsContext.Provider value={value}>{children}</AdsContext.Provider>;
