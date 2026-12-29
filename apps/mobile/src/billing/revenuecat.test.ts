@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   platform: { OS: 'android' }, constants: { executionEnvironment: 'bare' },
-  sdk: { configure: vi.fn(), logIn: vi.fn(), logOut: vi.fn(), syncPurchases: vi.fn() },
+  sdk: { configure: vi.fn(), logIn: vi.fn(), logOut: vi.fn(), syncPurchases: vi.fn(), syncPurchasesForResult: vi.fn() },
 }));
 vi.mock('react-native', () => ({ Platform: mocks.platform }));
 vi.mock('expo-constants', () => ({ default: mocks.constants }));
@@ -57,6 +57,28 @@ describe('RevenueCat observer without an app account', () => {
     const { syncRevenueCatPurchase } = await import('./revenuecat-observer');
     await expect(syncRevenueCatPurchase()).resolves.toBeUndefined();
     expect(mocks.sdk.configure).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed Android sync after restart until RevenueCat confirms it', async () => {
+    const persisted = new Map<string, boolean>();
+    vi.doMock('@/utils/storage', () => ({ storage: {
+      get: (key: string, fallback: boolean) => persisted.get(key) ?? fallback,
+      set: (key: string, value: boolean) => persisted.set(key, value),
+      remove: (key: string) => persisted.delete(key),
+    } }));
+    try {
+      const { createObserverSync } = await import('./observer-sync');
+      const { syncRevenueCatPurchase } = await import('./revenuecat-observer');
+      mocks.sdk.syncPurchasesForResult.mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ customerInfo: {} });
+      await expect(createObserverSync(syncRevenueCatPurchase).request()).rejects.toThrow('offline');
+      await createObserverSync(syncRevenueCatPurchase).retry();
+      await createObserverSync(syncRevenueCatPurchase).retry();
+      expect(mocks.sdk.syncPurchasesForResult).toHaveBeenCalledTimes(2);
+      expect(mocks.sdk.syncPurchases).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('@/utils/storage');
+    }
   });
 
   it('blocks Expo Go before SDK work', async () => {

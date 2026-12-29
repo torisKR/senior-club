@@ -18,7 +18,7 @@ export async function syncRevenueCatPurchase(): Promise<void> {
   await withRevenueCat(async (sdk) => {
     // No observer is configured for this build. Only transport failures need retries.
     if (!sdk) return;
-    if (Platform.OS === 'ios') await sdk.syncPurchasesForResult();
-    else await sdk.syncPurchases();
+    // Android syncPurchases() returns before the network result. Keep the retry flag until confirmation.
+    await sdk.syncPurchasesForResult();
   });
 }
