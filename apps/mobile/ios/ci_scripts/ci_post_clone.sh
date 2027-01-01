@@ -56,6 +56,12 @@ if [[ -z "$pod_cmd" || "$("$pod_cmd" --version)" != "$pods_version" ]]; then
   pod_cmd="$pods_gems/bin/pod"
 fi
 test "$("$pod_cmd" --version)" = "$pods_version"
+# CocoaPods hashes the resolved podspec source URI. Pin the local archive
+# variant for this cloud checkout only. All other lock entries stay unchanged.
+old_spec=dbd0bf94bbe1a1714bd4e27bc4f1bf33c02bb7b3
+local_spec=dceead89b1b91706819ae1c276b9665635d2e056
+grep -Fxq "  React-Core-prebuilt: $old_spec" Podfile.lock
+sed -i '' "s/^  React-Core-prebuilt: $old_spec\$/  React-Core-prebuilt: $local_spec/" Podfile.lock
 "$pod_cmd" install --deployment
 
 # CocoaPods may write .xcode.env.local with an ephemeral node path.
