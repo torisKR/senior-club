@@ -36,7 +36,7 @@
     "react-dom": "19.3.1",
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.5.1",
-    "react-native-google-mobile-ads": "16.5.0",
+    "unity-levelplay-mediation": "9.5.0",
     "react-native-purchases": "10.16.2",
     "react-native-reanimated": "4.8.1",
     "react-native-safe-area-context": "~5.11.1",

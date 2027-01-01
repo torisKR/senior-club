@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { bannerEnabled } from '@/ads/availability';
+import { useCosmeticBilling } from '@/billing/CosmeticBillingProvider';
 import { useBilling } from '@/billing/BillingProvider';
 import type { PurchaseOutcome, RestoreOutcome } from '@/billing/remove-ads';
 import { describeFailure, purchaseStoreName } from '@/billing/purchase-copy';
@@ -35,7 +36,8 @@ function describeRestore(outcome: RestoreOutcome): string {
 
 export function PlusCard() {
   const billing = useBilling();
-  const selling = bannerEnabled();
+  const cosmetics = useCosmeticBilling();
+  const selling = bannerEnabled() && billing.verifiedAbsent && cosmetics.verifiedAbsent;
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

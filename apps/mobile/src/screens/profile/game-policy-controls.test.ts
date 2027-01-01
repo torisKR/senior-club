@@ -8,11 +8,16 @@ import { PRIVACY_POLICY_URL } from '@/config/public-web-links';
 import { PlusCard } from './plus-card';
 
 const fixture = vi.hoisted(() => ({
-  restore: vi.fn(), buy: vi.fn(), choose: vi.fn(), openURL: vi.fn(),
+  cosmeticFree: true, restore: vi.fn(), buy: vi.fn(), choose: vi.fn(), openURL: vi.fn(),
+}));
+// bannerEnabled() reads the build's banner unit from the ads module.
+vi.mock('@/ads/levelplay', () => ({ adConfig: () => ({ banner: 'unit-banner' }) }));
+vi.mock('@/billing/CosmeticBillingProvider', () => ({
+  useCosmeticBilling: () => ({ verifiedAbsent: fixture.cosmeticFree }),
 }));
 vi.mock('@/billing/BillingProvider', () => ({
   useBilling: () => ({
-    restore: fixture.restore, buy: fixture.buy, owned: false, ready: true,
+    restore: fixture.restore, buy: fixture.buy, owned: false, ready: true, verifiedAbsent: true,
     price: '₩1,000', priceLoaded: true, retryPrice: vi.fn(),
   }),
 }));
@@ -42,6 +47,7 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.clearAllMocks();
+  fixture.cosmeticFree = true;
   fixture.restore.mockResolvedValue({ status: 'owned' });
   fixture.openURL.mockResolvedValue(undefined);
   container = document.createElement('div');
@@ -73,12 +79,22 @@ describe('game privacy and purchase controls', () => {
     vi.stubGlobal('__DEV__', false);
     vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
     vi.stubEnv('EXPO_PUBLIC_SENIOR_BANNERS', 'enabled');
-    vi.stubEnv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID', 'ca-app-pub-1111111111111111/2222222222');
     fixture.buy.mockResolvedValue({ status: 'cancelled' });
     await act(async () => root.render(createElement(PlusCard)));
     await press('광고 없이 보기 · ₩1,000');
     expect(fixture.buy).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('취소');
+  });
+
+  it('keeps restore but hides a redundant offer without verified cosmetic absence', async () => {
+    vi.stubGlobal('__DEV__', false);
+    vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('EXPO_PUBLIC_SENIOR_BANNERS', 'enabled');
+    fixture.cosmeticFree = false;
+    await act(async () => root.render(createElement(PlusCard)));
+    expect(container.textContent).not.toContain('광고 없이 보기');
+    await press('이전에 구매했다면 복원하기');
+    expect(fixture.restore).toHaveBeenCalledOnce();
   });
 
   it('lets a player restore a previous purchase without starting a new one', async () => {

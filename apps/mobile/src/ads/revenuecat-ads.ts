@@ -1,7 +1,7 @@
-import type { PaidEvent } from 'react-native-google-mobile-ads';
+import type { PaidEvent } from './levelplay';
 import type Purchases from 'react-native-purchases';
 
-// AdMob events → RevenueCat Toris App (d21f4d17) Ads charts. Goes through the
+// LevelPlay events → RevenueCat Toris App (d21f4d17) Ads charts. Goes through the
 // billing helper (Android, not Expo Go, configures on first use) and is loaded
 // lazily so ad UI never imports the native SDK up front. Analytics never
 // interrupt the ad or the village.
@@ -64,10 +64,10 @@ export function adOpened(session: AdSession | null): void {
 
 const precisions = ['unknown', 'estimated', 'publisher_defined', 'exact'];
 
-/** react-native-google-mobile-ads reports `value` in currency units, not micros. */
+/** `value` is in currency units, not micros. */
 export function adPaid(session: AdSession | null, event: PaidEvent | undefined): void {
   if (!session || session.paid || !event) return;
-  if (!Number.isFinite(event.value) || event.value < 0 || !/^[A-Z]{3}$/.test(event.currency)) return;
+  if (!Number.isFinite(event.value) || event.value < 0 || typeof event.currency !== 'string' || !/^[A-Z]{3}$/.test(event.currency)) return;
   session.paid = true;
   void send((t) =>
     t.trackAdRevenue({
@@ -79,29 +79,22 @@ export function adPaid(session: AdSession | null, event: PaidEvent | undefined):
   );
 }
 
-const errorCodes: Record<string, number> = {
-  'internal-error': 0,
-  'invalid-request': 1,
-  'network-error': 2,
-  'no-fill': 3,
-};
-
 export function adFailedToLoad(format: Format, placement: string, adUnitId: string, error: unknown): void {
-  const code = String((error as { code?: unknown } | null)?.code ?? '').split('/').pop() ?? '';
+  const code = (error as { code?: unknown } | null)?.code;
   void send((t) =>
     t.trackAdFailedToLoad({
-      mediatorName: 'AdMob',
+      mediatorName: 'LevelPlay',
       adFormat: format,
       placement,
       adUnitId,
-      mediatorErrorCode: errorCodes[code] ?? null,
+      mediatorErrorCode: typeof code === 'number' ? code : null,
     }),
   );
 }
 
 function common(session: AdSession) {
   return {
-    mediatorName: 'AdMob',
+    mediatorName: 'LevelPlay',
     adFormat: session.format,
     placement: session.placement,
     adUnitId: session.adUnitId,

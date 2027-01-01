@@ -16,12 +16,10 @@ plist="$app/Info.plist"
 read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 
 [[ "$(read_plist CFBundleIdentifier)" == "$SENIOR_CLUB_IOS_BUNDLE_ID" ]]
-[[ "$(read_plist GADApplicationIdentifier)" == "$EXPO_PUBLIC_ADMOB_IOS_APP_ID" ]]
-[[ "$(read_plist GADDelayAppMeasurementInit)" == true ]]
 [[ -n "$(read_plist SKAdNetworkItems:0:SKAdNetworkIdentifier)" ]]
 [[ -s "$app/main.jsbundle" ]]
-if read_plist NSUserTrackingUsageDescription >/dev/null 2>&1; then
-  echo "error: This release's no-ATT configuration must not declare a tracking prompt" >&2
-  exit 1
-fi
+[[ "$(read_plist TorisLevelPlayAppKey)" == "${LEVELPLAY_APP_KEY:?}" ]]
+[[ "$(read_plist TorisLevelPlayBannerId)" == "${LEVELPLAY_BANNER_ID:?}" ]]
+if read_plist GADApplicationIdentifier >/dev/null 2>&1 || grep -aqE 'ca-app-pub-|react-native-google-mobile-ads' "$app/main.jsbundle"; then exit 1; fi
+[[ -n "$(read_plist NSUserTrackingUsageDescription)" ]]
 echo "Senior Club archive identity, embedded bundle and ad privacy metadata verified."

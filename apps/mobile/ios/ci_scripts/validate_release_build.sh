@@ -10,8 +10,7 @@ fi
 source "$ios_dir/.xcode.env.senior-club"
 "$NODE_BINARY" - "$ios_dir/../scripts/ios-release-environment.cjs" <<'JS'
 const config = require(process.argv[2]).validateIOSRelease(process.env);
-if (process.env.PRODUCT_BUNDLE_IDENTIFIER !== config.bundleId ||
-    process.env.SENIOR_CLUB_ADMOB_APP_ID !== config.appId) {
-  throw new Error('Release Xcode settings do not match the configured iOS bundle/App ID');
+if (process.env.PRODUCT_BUNDLE_IDENTIFIER !== config.bundleId) {
+  throw new Error('Release Xcode settings do not match the configured iOS bundle ID');
 }
 JS

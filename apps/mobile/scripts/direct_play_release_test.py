@@ -210,7 +210,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_exact_validation_records_policy_and_hash_without_api_or_web_variables(self):
         version = json.loads(Path('app.json').read_text())['expo']['version']
-        manifest = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.toris.seniorclub" android:versionCode="99" android:versionName="{version}"><uses-sdk android:targetSdkVersion="36"/><application android:allowBackup="false"><meta-data android:name="com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT" android:value="true"/></application></manifest>'''.encode()
+        manifest = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.toris.seniorclub" android:versionCode="99" android:versionName="{version}"><uses-sdk android:targetSdkVersion="36"/><application android:allowBackup="false"></application></manifest>'''.encode()
         original_command = r.command
         certificate_der = b'fixture-public-certificate-der'
 
@@ -252,9 +252,9 @@ class ReleaseTest(unittest.TestCase):
                     r.validate()
 
     def test_actual_manifest_identity_consent_and_permissions(self):
-        xml = b'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.toris.seniorclub" android:versionCode="99" android:versionName="0.1.0"><uses-sdk android:targetSdkVersion="36"/><application android:allowBackup="false"><meta-data android:name="com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT" android:value="true"/></application></manifest>'''
+        xml = b'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.toris.seniorclub" android:versionCode="99" android:versionName="0.1.0"><uses-sdk android:targetSdkVersion="36"/><application android:allowBackup="false"></application></manifest>'''
         r.validate_manifest(xml, 99, '0.1.0')
-        for old, new in [(b'seniorclub', b'wrong'), (b'versionCode="99"', b'versionCode="1"'), (b'targetSdkVersion="36"', b'targetSdkVersion="35"'), (b'allowBackup="false"', b'allowBackup="true"'), (b'android:value="true"', b'android:value="false"'), (b'<uses-sdk', b'<uses-permission android:name="android.permission.CAMERA"/><uses-sdk')]:
+        for old, new in [(b'seniorclub', b'wrong'), (b'versionCode="99"', b'versionCode="1"'), (b'targetSdkVersion="36"', b'targetSdkVersion="35"'), (b'allowBackup="false"', b'allowBackup="true"'), (b'<uses-sdk', b'<uses-permission android:name="android.permission.CAMERA"/><uses-sdk')]:
             with self.assertRaises(ValueError):
                 r.validate_manifest(xml.replace(old, new), 99, '0.1.0')
 

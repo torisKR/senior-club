@@ -129,12 +129,19 @@ PODS:
     - ReactNativeDependencies
   - glog (0.3.5):
     - ReactNativeDependencies
-  - Google-Mobile-Ads-SDK (13.5.0):
-    - GoogleUserMessagingPlatform (>= 1.1)
-  - GoogleUserMessagingPlatform (3.1.0)
   - hermes-engine (260318099.0.5):
     - hermes-engine/Pre-built (= 260318099.0.5)
   - hermes-engine/Pre-built (260318099.0.5)
+  - IronSourceAdQualitySDK (9.12.1)
+  - IronSourceSDK (9.8.0.0):
+    - IronSourceSDK/AdQuality (= 9.8.0.0)
+    - IronSourceSDK/Ads (= 9.8.0.0)
+  - IronSourceSDK/AdQuality (9.8.0.0):
+    - IronSourceAdQualitySDK (~> 9)
+  - IronSourceSDK/Ads (9.8.0.0)
+  - IronSourceUnityAdsAdapter (5.14.0.0):
+    - IronSourceSDK/Ads (~> 9.0)
+    - UnityAds (= 4.22.0)
   - libavif/core (1.0.0)
   - libavif/libdav1d (1.0.0):
     - libavif/core
@@ -1979,31 +1986,6 @@ PODS:
     - ReactNativeDependencies
     - RNWorklets (>= 0.8.0)
     - Yoga
-  - RNGoogleMobileAds (16.5.0):
-    - Google-Mobile-Ads-SDK (= 13.5.0)
-    - GoogleUserMessagingPlatform (= 3.1.0)
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-Core-prebuilt
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - RNPurchases (10.16.2):
     - PurchasesHybridCommon (= 19.17.4)
     - React-Core
@@ -2246,6 +2228,35 @@ PODS:
     - SDWebImage/Core (~> 5.17)
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
+  - TorisAdsNative (1.0.0):
+    - ExpoModulesCore
+  - unity-levelplay-mediation (9.5.0):
+    - hermes-engine
+    - IronSourceSDK (= 9.8.0.0)
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-Core-prebuilt
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
+  - UnityAds (4.22.0):
+    - UnityCoherenceLib (~> 0.3.0)
+  - UnityCoherenceLib (0.3.1)
   - Yoga (0.0.0):
     - React-Core-prebuilt
 
@@ -2285,6 +2296,7 @@ DEPENDENCIES:
   - fmt (from `build/rndeps-facades/fmt`)
   - glog (from `build/rndeps-facades/glog`)
   - "hermes-engine (from `../../../node_modules/.pnpm/react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+core@7.29.13_bxxvc2tt36aikj2zzciciktmme/node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec`)"
+  - IronSourceUnityAdsAdapter (= 5.14.0.0)
   - RCT-Folly (from `build/rndeps-facades/RCT-Folly`)
   - RCTDeprecation (from `build/rncore-facades/RCTDeprecation`)
   - RCTRequired (from `build/rncore-facades/RCTRequired`)
@@ -2365,18 +2377,20 @@ DEPENDENCIES:
   - "ReactCommon/turbomodule/core (from `../../../node_modules/.pnpm/react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+core@7.29.13_bxxvc2tt36aikj2zzciciktmme/node_modules/react-native/ReactCommon`)"
   - "ReactNativeDependencies (from `../../../node_modules/.pnpm/react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+core@7.29.13_bxxvc2tt36aikj2zzciciktmme/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)"
   - "RNGestureHandler (from `../../../node_modules/.pnpm/react-native-gesture-handler@3.5.1_react-native@0.88.1_@babel+core@7.29.13_@react-native+metr_piusyd2jljva52k5ko5d22zrxa/node_modules/react-native-gesture-handler`)"
-  - "RNGoogleMobileAds (from `../../../node_modules/.pnpm/react-native-google-mobile-ads@16.5.0_expo@58.1.1_react@19.3.1/node_modules/react-native-google-mobile-ads`)"
   - "RNPurchases (from `../../../node_modules/.pnpm/react-native-purchases@10.16.2_react-native-web@0.21.4_react-dom@19.3.1_react@19.3.1__react@1_xcizirmhemrofuitqplchackhe/node_modules/react-native-purchases`)"
   - "RNReanimated (from `../../../node_modules/.pnpm/react-native-reanimated@4.8.1_react-native-worklets@0.14.1_@babel+core@7.29.13_@react-native+_fo3glm7hsibq4s5fvialy5pzki/node_modules/react-native-reanimated`)"
   - "RNScreens (from `../../../node_modules/.pnpm/react-native-screens@4.31.0_react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-confi_b5tifwxfx2s6nog5x2vepqbfqq/node_modules/react-native-screens`)"
   - "RNWorklets (from `../../../node_modules/.pnpm/react-native-worklets@0.14.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+cor_3ygfujhw4zzpbqbqr3cl5avw6e/node_modules/react-native-worklets`)"
   - SocketRocket (from `build/rndeps-facades/SocketRocket`)
+  - TorisAdsNative (from `../modules/toris-ads-native/ios`)
+  - "unity-levelplay-mediation (from `../../../node_modules/.pnpm/unity-levelplay-mediation@9.5.0_react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-c_pd6nwuujydax7s6aintze2zese/node_modules/unity-levelplay-mediation`)"
   - Yoga (from `build/rncore-facades/Yoga`)
 
 SPEC REPOS:
   trunk:
-    - Google-Mobile-Ads-SDK
-    - GoogleUserMessagingPlatform
+    - IronSourceAdQualitySDK
+    - IronSourceSDK
+    - IronSourceUnityAdsAdapter
     - libavif
     - libdav1d
     - libwebp
@@ -2387,6 +2401,8 @@ SPEC REPOS:
     - SDWebImageAVIFCoder
     - SDWebImageSVGCoder
     - SDWebImageWebPCoder
+    - UnityAds
+    - UnityCoherenceLib
 
 EXTERNAL SOURCES:
   boost:
@@ -2618,8 +2634,6 @@ EXTERNAL SOURCES:
     :podspec: "../../../node_modules/.pnpm/react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+core@7.29.13_bxxvc2tt36aikj2zzciciktmme/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
   RNGestureHandler:
     :path: "../../../node_modules/.pnpm/react-native-gesture-handler@3.5.1_react-native@0.88.1_@babel+core@7.29.13_@react-native+metr_piusyd2jljva52k5ko5d22zrxa/node_modules/react-native-gesture-handler"
-  RNGoogleMobileAds:
-    :path: "../../../node_modules/.pnpm/react-native-google-mobile-ads@16.5.0_expo@58.1.1_react@19.3.1/node_modules/react-native-google-mobile-ads"
   RNPurchases:
     :path: "../../../node_modules/.pnpm/react-native-purchases@10.16.2_react-native-web@0.21.4_react-dom@19.3.1_react@19.3.1__react@1_xcizirmhemrofuitqplchackhe/node_modules/react-native-purchases"
   RNReanimated:
@@ -2630,6 +2644,10 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/react-native-worklets@0.14.1_@babel+core@7.29.13_@react-native+metro-config@0.88.1_@babel+cor_3ygfujhw4zzpbqbqr3cl5avw6e/node_modules/react-native-worklets"
   SocketRocket:
     :path: build/rndeps-facades/SocketRocket
+  TorisAdsNative:
+    :path: "../modules/toris-ads-native/ios"
+  unity-levelplay-mediation:
+    :path: "../../../node_modules/.pnpm/unity-levelplay-mediation@9.5.0_react-native@0.88.1_@babel+core@7.29.13_@react-native+metro-c_pd6nwuujydax7s6aintze2zese/node_modules/unity-levelplay-mediation"
   Yoga:
     :path: build/rncore-facades/Yoga
 
@@ -2668,9 +2686,10 @@ SPEC CHECKSUMS:
   FBLazyVector: 07cb4c5b92110c132f2bb73b908e87f35cbe0a19
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
-  Google-Mobile-Ads-SDK: 2171620c6497804b57dc88b95644cc82e7dfb5b0
-  GoogleUserMessagingPlatform: befe603da6501006420c206222acd449bba45a9c
   hermes-engine: fad86e6621008f83fd32648fe95f7cf1a00421a4
+  IronSourceAdQualitySDK: 76b97d962bd80f4c904c536766f320c59e2221cb
+  IronSourceSDK: da7a40dcfd9e052c8ea2bb8614ed146374f5674d
+  IronSourceUnityAdsAdapter: 946a0dc0971a81b2c64b66de1aa8f19f9149a8f2
   libavif: 5f8e715bea24debec477006f21ef9e95432e254d
   libdav1d: 23581a4d8ec811ff171ed5e2e05cd27bad64c39f
   libwebp: af5937a13536ef73f3784d69cc342b98961acf33
@@ -2756,7 +2775,6 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: a5164c3ebbe90d992022b5d9cbabbf770a6d7d05
   RevenueCat: e4aa063c471930257e5ca37ea9179b96d2e23512
   RNGestureHandler: 6ec9cfd9ba92f4938fdfb617b1e40fe341badf79
-  RNGoogleMobileAds: 095bea04d2be54fb05743784b3efe509296fae1f
   RNPurchases: b2788e5fa63156abf0b00e9912967da79769e7b5
   RNReanimated: 92e691a0175ee37e803d8df3886f16eeda651c8e
   RNScreens: 2833616366db693299819376e4048851c0f0aa95
@@ -2766,8 +2784,12 @@ SPEC CHECKSUMS:
   SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c
   SDWebImageWebPCoder: e38c0a70396191361d60c092933e22c20d5b1380
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
+  TorisAdsNative: f2dbb3676e7e525daeec5d9056674bfcc5b9c80e
+  unity-levelplay-mediation: ed69ee077385146bd14803c5f935995baf89cc42
+  UnityAds: 6fcd95d75bfc73806829055e970809f98c1b0758
+  UnityCoherenceLib: 50b24a9d9dc2f985e9b370f46a2b9bbaa607a157
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: 6c27ec8037cb017520262bcdae912a586dc45401
+PODFILE CHECKSUM: 27cfea112c5c23ab5499595d58fbed94aea3f829
 
 COCOAPODS: 1.16.2

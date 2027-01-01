@@ -1044,7 +1044,7 @@ function VillageScene() {
                     <AlbumPanel onGuide={startGuidance} />
                   </> : null}
                   {journalTab === 'diary' ? <JournalPanel onNotice={setActionNotice} /> : null}
-                  <HomeBannerAd />
+                  {journalTab === 'outing' && saveProtection === 'ready' ? <HomeBannerAd /> : null}
                 </>
               ) : sheet === 'letter' ? (
                 <SlowLetterPanel letter={letter} onUpdate={updateLetterFromSheet} onGuide={guideLetter}

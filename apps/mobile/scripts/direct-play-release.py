@@ -120,9 +120,6 @@ def validate_manifest(xml, code, version):
     blocked = json.loads(Path('app.json').read_text())['expo']['android']['blockedPermissions']
     if any(p.get(ANDROID + 'name') in blocked for p in root.findall('uses-permission')):
         raise ValueError('Blocked permission in merged AAB')
-    metadata = {m.get(ANDROID + 'name'): m.get(ANDROID + 'value') for m in app.findall('meta-data')}
-    if metadata.get('com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT') != 'true':
-        raise ValueError('Ad measurement consent gate missing')
 
 
 def validate_bundle_policy(aab):

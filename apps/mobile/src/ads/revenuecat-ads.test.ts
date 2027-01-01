@@ -38,7 +38,7 @@ test('one impression reports loaded, displayed, opened and revenue once with one
   expect(mock.tracker.trackAdDisplayed).toHaveBeenCalledTimes(1);
   expect(mock.tracker.trackAdOpened).toHaveBeenCalledTimes(1);
   expect(mock.tracker.trackAdRevenue).toHaveBeenCalledWith({
-    mediatorName: 'AdMob',
+    mediatorName: 'LevelPlay',
     adFormat: 'banner',
     placement: 'home_banner',
     adUnitId: 'unit-1',
@@ -49,15 +49,15 @@ test('one impression reports loaded, displayed, opened and revenue once with one
   });
 });
 
-test('a failed load reports the AdMob error code', async () => {
-  adFailedToLoad('banner', 'home_banner', 'unit-2', { code: 'googleMobileAds/no-fill' });
+test('a failed load reports the LevelPlay error code', async () => {
+  adFailedToLoad('banner', 'home_banner', 'unit-2', { code: 509 });
   await flush();
   expect(mock.tracker.trackAdFailedToLoad).toHaveBeenCalledWith({
-    mediatorName: 'AdMob',
+    mediatorName: 'LevelPlay',
     adFormat: 'banner',
     placement: 'home_banner',
     adUnitId: 'unit-2',
-    mediatorErrorCode: 3,
+    mediatorErrorCode: 509,
   });
 });
 

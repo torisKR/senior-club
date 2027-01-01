@@ -32,7 +32,7 @@ function successResponse(url) {
     } } }) });
   }
   return url === policyConfig.APP_ADS_URL
-    ? response({ url, contentType: 'text/plain; charset=utf-8', body: `google.com, ${policyConfig.ADMOB_PUBLISHER_ID}, DIRECT, f08c47fec0942fa0\n` })
+    ? response({ url, contentType: 'text/plain; charset=utf-8', body: 'unity.com, 1234567, DIRECT, 96cabb5fbdde37a7\n' })
     : response({ url, contentType: 'text/html; charset=utf-8', body: '<!doctype html><html><body>시니어클럽 개인정보처리방침</body></html>' });
 }
 
@@ -78,14 +78,12 @@ test('policy requires a nonempty HTML document without draft wording', () => {
   assert.equal(getResponseBodyViolation(check, 'text/html; charset=utf-8', '<html>정책</html>'), null);
 });
 
-test('app-ads requires the correct Google seller, DIRECT relationship and certificate', () => {
+test('app-ads requires a text file with a seller entry', () => {
   const [, , check] = buildReleaseEndpointChecks();
-  assert.equal(getResponseBodyViolation(check, 'text/plain', `# seller\ngoogle.com, ${policyConfig.ADMOB_PUBLISHER_ID}, DIRECT, f08c47fec0942fa0 # comment`), null);
-  for (const body of [
-    `google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0`,
-    `google.com, ${policyConfig.ADMOB_PUBLISHER_ID}, RESELLER, f08c47fec0942fa0`,
-    `google.com, ${policyConfig.ADMOB_PUBLISHER_ID}, DIRECT, wrong`,
-  ]) assert.match(getResponseBodyViolation(check, 'text/plain', body), /판매자 항목/);
+  assert.equal(getResponseBodyViolation(check, 'text/plain', `# seller\nunity.com, 1234567, DIRECT, 96cabb5fbdde37a7 # comment`), null);
+  for (const body of ['', 'other.example, seller, DIRECT', '# unity.com, 1234567, DIRECT', 'unity.com, 1234567, OTHER', 'wrong']) {
+    assert.match(getResponseBodyViolation(check, 'text/plain', body), /판매자 항목/);
+  }
   assert.match(getResponseBodyViolation(check, 'text/html', '<html></html>'), /텍스트가 아닙니다/);
 });
 

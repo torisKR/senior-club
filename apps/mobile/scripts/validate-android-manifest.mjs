@@ -10,6 +10,8 @@ const expectedPackage = 'com.toris.seniorclub';
 const expectedActivePermissions = new Set([
   'android.permission.INTERNET',
   'android.permission.VIBRATE',
+  // Unity LevelPlay (plugins/with-levelplay.js).
+  'com.google.android.gms.permission.AD_ID',
   'com.android.vending.BILLING',
 ]);
 let failureCount = 0;

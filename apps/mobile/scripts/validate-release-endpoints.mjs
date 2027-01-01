@@ -7,7 +7,7 @@ import releaseApiUrl from '../src/config/release-api-url.js';
 import publicPolicy from '../src/config/public-policy-url.js';
 
 const { getReleaseApiUrlViolation } = releaseApiUrl;
-const { PRIVACY_POLICY_URL, APP_ADS_URL, ADMOB_PUBLISHER_ID } = publicPolicy;
+const { PRIVACY_POLICY_URL, APP_ADS_URL } = publicPolicy;
 
 export const DEFAULT_ENDPOINT_TIMEOUT_MS = 10_000;
 export const ENDPOINT_BODY_LIMIT_BYTES = Object.freeze({
@@ -152,11 +152,9 @@ export function getResponseBodyViolation(check, contentType, body) {
     if (mediaType !== 'text/plain') return `Content-Type이 텍스트가 아닙니다: ${contentType || '(없음)'}`;
     const found = typeof body === 'string' && body.split(/\r?\n/u).some((line) => {
       const fields = line.split('#', 1)[0].split(',').map((field) => field.trim());
-      return fields.length === 4 && fields[0].toLowerCase() === 'google.com' &&
-        fields[1] === ADMOB_PUBLISHER_ID && fields[2].toUpperCase() === 'DIRECT' &&
-        fields[3].toLowerCase() === 'f08c47fec0942fa0';
+      return fields.length >= 3 && fields[0].toLowerCase() === 'unity.com' && !!fields[1] && /^(DIRECT|RESELLER)$/i.test(fields[2]);
     });
-    return found ? null : 'Google AdMob 판매자 항목이 없거나 일치하지 않습니다.';
+    return found ? null : 'app-ads.txt에 판매자 항목이 없습니다.';
   }
 
   if (check.kind === 'policy') {

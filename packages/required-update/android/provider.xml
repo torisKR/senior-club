@@ -1,0 +1,8 @@
+<!-- Insert under application. Replace the value with the fixed production package, never a variant placeholder. -->
+<provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:name="com.toris.storeupdate.TorisUpdateProvider"
+    android:authorities="${applicationId}.toris-store-update"
+    android:exported="false">
+    <meta-data android:name="com.toris.storeupdate.RELEASE_PACKAGE"
+        android:value="REPLACE_WITH_PLAY_PACKAGE" />
+</provider>

@@ -4,14 +4,8 @@ import {
 } from 'expo/config-plugins';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  IOS_DEVELOPMENT_BUNDLE_ID, IOS_TEST_APP_ID, validateIOSRelease,
-} from './scripts/ios-release-environment.cjs';
-import iosSkAdNetworkItems from './scripts/ios-skadnetwork-ids.json';
+import { IOS_DEVELOPMENT_BUNDLE_ID, validateIOSRelease } from './scripts/ios-release-environment.cjs';
 
-const GOOGLE_ANDROID_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
-const PRODUCTION_ADMOB_ANDROID_APP_ID = 'ca-app-pub-3004906966180197~9575830978';
-const ADMOB_APP_ID = /^ca-app-pub-\d{16}~\d{10}$/;
 const WORK_DATABASE_KEEP_RULE = '-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }';
 
 // Room creates this generated database through reflection during Android startup.
@@ -45,23 +39,6 @@ const withOptionalPortraitScreen = (config: ExpoConfig) => withAndroidManifest(c
   return mod;
 });
 
-function configuredAndroidAppId(): string {
-  const candidate = process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID?.trim() || PRODUCTION_ADMOB_ANDROID_APP_ID;
-  const isProduction = process.env.EXPO_PUBLIC_APP_ENV === 'production';
-
-  if (candidate && ADMOB_APP_ID.test(candidate)) {
-    return candidate;
-  }
-
-  if (isProduction) {
-    throw new Error(
-      'A production build requires EXPO_PUBLIC_ADMOB_ANDROID_APP_ID in ca-app-pub-…~… format.',
-    );
-  }
-
-  return GOOGLE_ANDROID_TEST_APP_ID;
-}
-
 export default ({ config }: ConfigContext): ExpoConfig => {
   const iosRelease = process.env.SENIOR_CLUB_IOS_RELEASE === '1'
     ? validateIOSRelease(process.env)
@@ -87,15 +64,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       withOptionalPortraitScreen,
       withWorkDatabaseKeepRule,
       'expo-iap',
-      [
-        'react-native-google-mobile-ads',
-        {
-          androidAppId: configuredAndroidAppId(),
-          iosAppId: iosRelease?.appId ?? IOS_TEST_APP_ID,
-          skAdNetworkItems: iosSkAdNetworkItems,
-          delayAppMeasurementInit: true,
-        },
-      ],
+      './plugins/with-levelplay',
     ],
   } as ExpoConfig;
 };

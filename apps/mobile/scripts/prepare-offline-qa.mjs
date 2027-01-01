@@ -27,7 +27,7 @@ for (const file of ['assets', 'metro.config.js', 'tsconfig.json', 'src']) {
   });
 }
 const pkg = read('package.json');
-for (const name of ['react-native-google-mobile-ads', 'react-native-purchases', 'expo-iap']) delete pkg.dependencies[name];
+for (const name of ['unity-levelplay-mediation', 'react-native-purchases', 'expo-iap']) delete pkg.dependencies[name];
 pkg.scripts = {};
 write('package.json', pkg);
 const ios = process.argv.includes('--ios');
@@ -39,6 +39,7 @@ delete config.expo.owner;
 delete config.expo.extra.eas;
 config.expo.android.package = id;
 config.expo.ios.bundleIdentifier = id;
+// The offline QA build has no ads SDK: drop its setup and the device-facts module.
 config.expo.android.blockedPermissions.push('android.permission.INTERNET', 'com.google.android.gms.permission.AD_ID');
 write('app.json', config);
 mkdirSync(join(app, 'src/ads'));

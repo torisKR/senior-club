@@ -84,12 +84,14 @@ describe('billing and RevenueCat observer', () => {
     const pendingCheckout = new Promise<BillingPurchase>((resolve) => { finishCheckout = resolve; });
     const buy = vi.spyOn(fake.billing, 'buy').mockReturnValue(pendingCheckout);
     const query = vi.spyOn(fake.billing, 'ownedTokens');
-    const outcome = current.buy();
+    let outcome!: ReturnType<typeof current.buy>;
+    act(() => { outcome = current.buy(); });
+    expect(current.verifiedAbsent).toBe(false);
     expect(await current.buy()).toMatchObject({ status: 'failed', retryable: true });
     expect(buy).toHaveBeenCalledOnce();
 
     for (let event = 0; event < 2; event += 1) {
-      notifyReconciliation?.();
+      act(() => notifyReconciliation?.());
       await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     }
     expect(query).not.toHaveBeenCalled();

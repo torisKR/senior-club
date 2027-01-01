@@ -6,30 +6,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdsProvider, useAds } from './AdsProvider';
 
 const sdk = vi.hoisted(() => ({
-  initialize: vi.fn(),
-  gatherConsent: vi.fn(),
-  getConsentInfo: vi.fn(),
-  showPrivacyOptionsForm: vi.fn(),
+  startAds: vi.fn(),
+  visible: true, cosmeticFree: true,
   adsAllowed: true, enabled: true,
 }));
 vi.mock('./availability', () => ({ bannerEnabled: () => sdk.enabled }));
 vi.mock('@/billing/BillingProvider', () => ({ useAdsAllowed: () => sdk.adsAllowed }));
-vi.mock('react-native-google-mobile-ads', () => ({
-  default: () => ({ initialize: sdk.initialize }),
-  AdsConsent: sdk,
-  AdsConsentPrivacyOptionsRequirementStatus: { REQUIRED: 'REQUIRED' },
-}));
+vi.mock('@/billing/CosmeticBillingProvider', () => ({ useCosmeticBilling: () => ({ verifiedAbsent: sdk.cosmeticFree }) }));
+vi.mock('./levelplay', () => ({ startAds: sdk.startAds }));
 
 let value: ReturnType<typeof useAds>;
 let root: Root;
 function Probe() {
   const current = useAds();
+  useEffect(() => current.setVisible(sdk.visible), [current.setVisible]);
   useEffect(() => { value = current; }, [current]);
   return null;
 }
-
-const canRequest = { canRequestAds: true, privacyOptionsRequirementStatus: 'REQUIRED' };
-const cannotRequest = { ...canRequest, canRequestAds: false };
 
 const render = () => act(async () => { root.render(createElement(AdsProvider, null, createElement(Probe))); });
 
@@ -38,7 +31,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   sdk.adsAllowed = true;
   sdk.enabled = true;
-  sdk.initialize.mockResolvedValue([]);
+  sdk.startAds.mockResolvedValue(true);
+  sdk.visible = sdk.cosmeticFree = true;
   root = createRoot(document.createElement('div'));
 });
 afterEach(async () => {
@@ -46,45 +40,43 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe('UMP and native AdMob initialization', () => {
-  it('stays offline even when consent would be available during suspension', async () => {
+describe('LevelPlay start', () => {
+  it('stays offline while banners are off', async () => {
     sdk.enabled = false;
     await render();
     await value.showPrivacyOptions();
     expect(value.canRequestAds).toBe(false);
-    expect(sdk.gatherConsent).not.toHaveBeenCalled();
-    expect(sdk.showPrivacyOptionsForm).not.toHaveBeenCalled();
-    expect(sdk.initialize).not.toHaveBeenCalled();
+    expect(sdk.startAds).not.toHaveBeenCalled();
   });
 
-  it('does not request an ad until the SDK is ready even if UMP already permits requests', async () => {
-    let finishInit: () => void = () => { throw new Error('SDK not called'); };
-    sdk.initialize.mockImplementation(() => new Promise<void>((resolve) => { finishInit = resolve; }));
-    sdk.gatherConsent.mockResolvedValue(canRequest);
+  it('does not request an ad until the SDK is ready, and offers the privacy choice', async () => {
+    let finish: (ok: boolean) => void = () => { throw new Error('SDK not called'); };
+    sdk.startAds.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     await render();
     expect(value).toMatchObject({ canRequestAds: false, privacyOptionsRequired: true });
-    expect(sdk.initialize).toHaveBeenCalledOnce();
-    await act(async () => { finishInit(); });
+    await act(async () => { finish(true); });
     expect(value.canRequestAds).toBe(true);
+    sdk.startAds.mockResolvedValue(false);
+    await act(async () => value.showPrivacyOptions());
+    expect(value.canRequestAds).toBe(false);
   });
 
-  it('fails closed after an unavailable consent form unless UMP has a prior permitting decision', async () => {
-    sdk.gatherConsent.mockRejectedValue(new Error('form offline'));
-    sdk.getConsentInfo.mockResolvedValue(cannotRequest);
+  it.each(['visible', 'cosmeticFree'] as const)('does not initialize without %s', async key => {
+    sdk[key] = false;
+    await render();
+    expect(sdk.startAds).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the SDK does not start', async () => {
+    sdk.startAds.mockResolvedValue(false);
     await render();
     expect(value.canRequestAds).toBe(false);
-    expect(sdk.initialize).not.toHaveBeenCalled();
-    sdk.showPrivacyOptionsForm.mockResolvedValue(canRequest);
-    await act(async () => value.showPrivacyOptions());
-    expect(sdk.initialize).toHaveBeenCalledOnce();
-    expect(value.canRequestAds).toBe(true);
   });
 
-  it('does not gather consent or initialize ads while an ad-free entitlement is active', async () => {
+  it('does not start ads while an ad-free entitlement is active', async () => {
     sdk.adsAllowed = false;
     await render();
     expect(value.canRequestAds).toBe(false);
-    expect(sdk.gatherConsent).not.toHaveBeenCalled();
-    expect(sdk.initialize).not.toHaveBeenCalled();
+    expect(sdk.startAds).not.toHaveBeenCalled();
   });
 });

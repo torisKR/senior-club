@@ -8,9 +8,7 @@
       "distribution": "internal",
       "environment": "development",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "development",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3940256099942544~3347511713",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3940256099942544/9214589741"
+        "EXPO_PUBLIC_APP_ENV": "development"
       },
       "android": {
         "buildType": "apk"
@@ -20,9 +18,7 @@
       "extends": "playInternal",
       "credentialsSource": "local",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3004906966180197~9575830978",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3004906966180197/2894786837"
+        "EXPO_PUBLIC_APP_ENV": "production"
       }
     },
     "qaInternalLocal": {
@@ -31,9 +27,7 @@
       "credentialsSource": "local",
       "environment": "production",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3940256099942544~3347511713",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3940256099942544/9214589741"
+        "EXPO_PUBLIC_APP_ENV": "production"
       },
       "android": {
         "buildType": "apk"
@@ -44,9 +38,7 @@
       "autoIncrement": true,
       "environment": "production",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3004906966180197~9575830978",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3004906966180197/2894786837"
+        "EXPO_PUBLIC_APP_ENV": "production"
       },
       "android": {
         "buildType": "app-bundle"
@@ -56,9 +48,7 @@
       "distribution": "internal",
       "environment": "preview",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "preview",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3940256099942544~3347511713",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3940256099942544/9214589741"
+        "EXPO_PUBLIC_APP_ENV": "preview"
       },
       "android": {
         "buildType": "apk"
@@ -70,9 +60,7 @@
       "autoIncrement": true,
       "environment": "production",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-3004906966180197~9575830978",
-        "EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID": "ca-app-pub-3004906966180197/2894786837"
+        "EXPO_PUBLIC_APP_ENV": "production"
       },
       "android": {
         "buildType": "app-bundle"

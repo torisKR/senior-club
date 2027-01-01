@@ -2,7 +2,7 @@
 import { act, createElement, Fragment, useEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { LayoutChangeEvent } from 'react-native';
-import type { BannerAdProps } from 'react-native-google-mobile-ads';
+import type { BannerAdProps } from './levelplay';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BillingProvider, useBilling, type BillingContextValue, type BillingProviderProps } from '@/billing/BillingProvider';
@@ -10,7 +10,6 @@ import type { TokenStore } from '@/billing/billing-port';
 import { createFakeBilling, type FakeBilling } from '@/billing/fake-billing';
 
 import { HomeBannerAd } from './HomeBannerAd';
-import { GOOGLE_ANDROID_TEST_BANNER_ID, GOOGLE_IOS_TEST_BANNER_ID } from './ids';
 
 const native = vi.hoisted(() => ({
   focused: true,
@@ -22,6 +21,7 @@ const native = vi.hoisted(() => ({
   label: {} as Record<string, unknown>,
   requests: [] as BannerAdProps[],
   unmounts: 0,
+  banner: 'unit-banner',
 }));
 
 vi.mock('./availability', () => ({ bannerEnabled: () => true }));
@@ -36,10 +36,10 @@ vi.mock('react-native', () => ({
     return createElement('div', { 'data-testid': props.testID }, props.children);
   },
 }));
-vi.mock('react-native-google-mobile-ads', async () => {
+vi.mock('./levelplay', async () => {
   const { useEffect, useRef } = await import('react');
   return {
-    BannerAdSize: { ANCHORED_ADAPTIVE_BANNER: 'ANCHORED_ADAPTIVE_BANNER' },
+    adConfig: () => ({ banner: native.banner }),
     BannerAd: (props: BannerAdProps) => {
       const request = useRef(props);
       useEffect(() => {
@@ -51,7 +51,7 @@ vi.mock('react-native-google-mobile-ads', async () => {
     },
   };
 });
-vi.mock('./AdsProvider', () => ({ useAds: () => ({ canRequestAds: native.consent }) }));
+vi.mock('./AdsProvider', () => ({ useAds: () => ({ canRequestAds: native.consent, setVisible: vi.fn() }) }));
 vi.mock('@/hooks/use-theme', () => ({
   useTheme: () => ({ backgroundElement: '#F2F4F0' }),
 }));
@@ -94,8 +94,7 @@ async function layout(width: number) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('__DEV__', true);
-  vi.stubEnv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID', 'ca-app-pub-3004906966180197/1234567890');
-  Object.assign(native, { focused: true, consent: true, requests: [], unmounts: 0 });
+  Object.assign(native, { focused: true, consent: true, requests: [], unmounts: 0, banner: 'unit-banner' });
   native.platform.OS = 'android';
   native.dimensions = { width: 393, height: 852 };
   native.insets = { top: 24, bottom: 24, left: 0, right: 0 };
@@ -115,14 +114,14 @@ afterEach(async () => {
 });
 
 describe('Android content banner requests and accessibility', () => {
-  it('waits for container layout and requests compact test inventory at the inset content width', async () => {
+  it('waits for container layout and requests an adaptive banner at the inset content width', async () => {
     await render();
     expect(native.requests).toHaveLength(0);
     expect(container.textContent).toBe('');
     await layout(361.9); // A 393dp viewport with 16dp screen padding on each side.
     expect(native.requests).toHaveLength(1);
     expect(native.requests[0]).toMatchObject({
-      unitId: GOOGLE_ANDROID_TEST_BANNER_ID, size: 'ANCHORED_ADAPTIVE_BANNER', width: 361,
+      unitId: 'unit-banner', adaptiveWidth: 361,
     });
     expect(container.textContent).toContain('광고');
     await render();
@@ -136,10 +135,10 @@ describe('Android content banner requests and accessibility', () => {
     native.insets.right = 24;
     await render();
     await layout(688);
-    expect(native.requests[0].width).toBe(620);
+    expect(native.requests[0].adaptiveWidth).toBe(620);
     expect(native.views.get('home-banner-ad-container')!.style).toMatchObject({ paddingLeft: 44, paddingRight: 24 });
     await layout(1000);
-    expect(native.requests.at(-1)!.width).toBe(784);
+    expect(native.requests.at(-1)!.adaptiveWidth).toBe(784);
   });
 
   it('makes no native request when layout leaves no usable width', async () => {
@@ -225,7 +224,7 @@ describe('Android content banner requests and accessibility', () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it('uses iOS test inventory and non-personalized requests after consent and ownership resolve', async () => {
+  it('requests on iOS only after consent and ownership resolve', async () => {
     native.platform.OS = 'ios';
     native.consent = false;
     await render();
@@ -233,24 +232,9 @@ describe('Android content banner requests and accessibility', () => {
     native.consent = true;
     await render();
     await layout(361);
-    expect(native.requests[0]).toMatchObject({
-      unitId: GOOGLE_IOS_TEST_BANNER_ID,
-      requestOptions: { requestNonPersonalizedAdsOnly: true },
-    });
+    expect(native.requests[0].unitId).toBe('unit-banner');
     await act(async () => { await billing.buy(); });
     expect(container.childElementCount).toBe(0);
-  });
-
-  it('never falls back to Android or test inventory on an iOS release', async () => {
-    native.platform.OS = 'ios';
-    vi.stubGlobal('__DEV__', false);
-    vi.stubEnv('EXPO_PUBLIC_ADMOB_IOS_BANNER_ID', '');
-    await render();
-    expect(container.childElementCount).toBe(0);
-    vi.stubEnv('EXPO_PUBLIC_ADMOB_IOS_BANNER_ID', 'ca-app-pub-1234567890123456/1234567890');
-    await render();
-    await layout(361);
-    expect(native.requests[0].unitId).toBe('ca-app-pub-1234567890123456/1234567890');
   });
 
   it('collapses failed inventory and only retries after a new width, unit, or screen visit', async () => {
@@ -258,7 +242,7 @@ describe('Android content banner requests and accessibility', () => {
     await render();
     await layout(361);
     const first = native.requests[0];
-    await act(async () => first.onAdFailedToLoad!(new Error('no fill')));
+    await act(async () => first.onAdFailedToLoad!(Object.assign(new Error('no fill'), { code: 509 })));
     expect(container.querySelector('[data-testid="home-banner-ad"]')).toBeNull();
     expect(container.textContent).toBe('');
     expect(native.views.get('home-banner-ad-container')!.style).not.toHaveProperty('paddingVertical');
@@ -267,14 +251,14 @@ describe('Android content banner requests and accessibility', () => {
     expect(native.requests).toHaveLength(1);
     await layout(340);
     expect(native.requests).toHaveLength(2);
-    await act(async () => first.onAdFailedToLoad!(new Error('late failure')));
+    await act(async () => first.onAdFailedToLoad!(Object.assign(new Error('late failure'), { code: 509 })));
     expect(container.querySelector('[data-testid="native-banner"]')).not.toBeNull();
-    vi.stubEnv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID', 'ca-app-pub-3004906966180197/9876543210');
+    native.banner = 'unit-next';
     await render();
     expect(container.querySelector('[data-testid="native-banner"]')).toBeNull();
     await layout(340);
-    expect(native.requests.at(-1)!.unitId).toBe('ca-app-pub-3004906966180197/9876543210');
-    await act(async () => native.requests.at(-1)!.onAdFailedToLoad!(new Error('no fill')));
+    expect(native.requests.at(-1)!.unitId).toBe('unit-next');
+    await act(async () => native.requests.at(-1)!.onAdFailedToLoad!(Object.assign(new Error('no fill'), { code: 509 })));
     native.focused = false;
     await render();
     native.focused = true;
@@ -294,12 +278,12 @@ describe('Android content banner requests and accessibility', () => {
     expect(container.querySelector('[data-testid="native-banner"]')).toBeNull();
     await layout(688);
     expect(native.requests).toHaveLength(2);
-    expect(native.requests[1].width).toBe(688);
+    expect(native.requests[1].adaptiveWidth).toBe(688);
   });
 
-  it('fails closed for a malformed release unit', async () => {
+  it('makes no request without a banner unit in the build', async () => {
     vi.stubGlobal('__DEV__', false);
-    vi.stubEnv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID', 'invalid');
+    native.banner = '';
     await render();
     expect(native.requests).toHaveLength(0);
     expect(container.childElementCount).toBe(0);

@@ -54,9 +54,16 @@ afterEach(async () => {
 });
 
 describe('independent cosmetic purchases', () => {
+  it('keeps banners off when cosmetic ownership is unknown', async () => {
+    fake.setProbeUnavailable(true);
+    await mount();
+    expect(current.verifiedAbsent).toBe(false);
+  });
+
   it('restores only the purchased item and leaves ad removal and other items independent', async () => {
     fake.seedOwnedProduct(first, 'owned-putter');
     await mount();
+    expect(current.verifiedAbsent).toBe(false);
     expect(current.items[first]).toMatchObject({ owned: true, ready: true, price: '₩1,900' });
     expect(current.items[second]).toMatchObject({ owned: false, ready: true });
     expect(await fake.billing.ownedTokens()).toEqual({ status: 'ok', tokens: [] });
