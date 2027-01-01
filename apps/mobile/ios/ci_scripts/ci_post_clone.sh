@@ -21,6 +21,18 @@ header=apps/mobile/node_modules/unity-levelplay-mediation/ios/LevelPlayNativeAdV
 echo "0e0d276b9662fdadb4b5524545679c3a715dd981b8b41bae3dc6e4a857244348  $header" | shasum -a 256 -c -
 sed -i '' '/^#import <React\/RCTImageView\.h>$/d' "$header"
 
+# RN 0.88.1 has already downloaded and checksum-verified both archives.
+# Use its local source path so CocoaPods does not fetch the debug archive again.
+rncore=apps/mobile/node_modules/react-native/scripts/cocoapods/rncore.rb
+ruby - "$rncore" <<'RUBY'
+file = ARGV.fetch(0)
+source = File.read(file)
+remote = 'return {:http => stable_tarball_url(@@react_native_version, :debug) } unless @@download_dsyms'
+local = 'return {:http => ReactNativePodsUtils.local_file_uri(destinationDebug) }'
+abort 'Unexpected React Native core resolver' unless source.split(remote, -1).size == 2 && source.include?(remote + "\n        " + local)
+File.write(file, source.sub(remote, ''))
+RUBY
+
 cd "$ios_dir"
 # Xcode Cloud can upgrade its preinstalled CocoaPods independently of the
 # lockfile. Even unchanged pods can then have different spec checksums.
