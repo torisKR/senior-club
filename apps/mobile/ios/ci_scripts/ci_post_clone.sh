@@ -16,6 +16,11 @@ node "$ios_dir/ci_scripts/prepare_release.cjs"
 cd "$repo_dir"
 npm exec --yes --package=pnpm@9.14.2 -- pnpm install --frozen-lockfile
 
+# RN 0.88 removed RCTImageView. LevelPlay 9.5.0 imports it but only uses UIKit.
+header=apps/mobile/node_modules/unity-levelplay-mediation/ios/LevelPlayNativeAdView.h
+echo "0e0d276b9662fdadb4b5524545679c3a715dd981b8b41bae3dc6e4a857244348  $header" | shasum -a 256 -c -
+sed -i '' '/^#import <React\/RCTImageView\.h>$/d' "$header"
+
 cd "$ios_dir"
 # Xcode Cloud can upgrade its preinstalled CocoaPods independently of the
 # lockfile. Even unchanged pods can then have different spec checksums.
