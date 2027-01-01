@@ -1,1 +1,1 @@
-Updated banner ads and privacy choices in the outing journal. Ads stay hidden while purchases are being verified.
+The outing journal only shows non-personalized banners without asking for your age. Ads stay hidden while purchases are being verified.

@@ -1,6 +1,11 @@
 import ExpoModulesCore
 import Foundation
 
+private let consentRegions: Set<String> = [
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT",
+  "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH",
+]
+
 public class TorisAdsNativeModule: Module {
   private func value(_ key: String) -> String {
     let found = Bundle.main.object(forInfoDictionaryKey: key) as? String ?? ""
@@ -19,6 +24,7 @@ public class TorisAdsNativeModule: Module {
         "banner": self.value("TorisLevelPlayBannerId"),
         "testLab": false,
         "mac": mac,
+        "eea": consentRegions.contains(Locale.current.regionCode ?? "") || TimeZone.current.identifier.hasPrefix("Europe/"),
       ]
     }
   }

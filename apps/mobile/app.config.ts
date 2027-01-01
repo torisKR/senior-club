@@ -56,6 +56,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       ...config.android,
+      blockedPermissions: [...(config.android?.blockedPermissions ?? []), 'com.google.android.gms.permission.AD_ID'],
       ...(versionCode ? { versionCode: Number(versionCode) } : {}),
     },
     plugins: [
@@ -64,7 +65,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       withOptionalPortraitScreen,
       withWorkDatabaseKeepRule,
       'expo-iap',
-      './plugins/with-levelplay',
+      ['./plugins/with-levelplay', { adId: false }],
     ],
   } as ExpoConfig;
 };

@@ -2,8 +2,8 @@ import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 
-type Config = { appKey: string; banner: string; testLab: boolean; mac: boolean };
-const off = { appKey: '', banner: '' };
+type Config = { appKey: string; banner: string; testLab: boolean; mac: boolean; eea: boolean };
+const off = { appKey: '', banner: '', eea: true };
 export function adConfig() {
   if (__DEV__ || (Platform.OS !== 'android' && Platform.OS !== 'ios')) return off;
   try {
@@ -26,10 +26,10 @@ function confirm(title: string, body: string, yes: string, no: string) {
 }
 
 // Grants last only until the app closes. No previous device user's consent is reused on launch.
-async function choose(live: () => boolean) {
+async function choose(live: () => boolean, ask: boolean) {
   consent = false;
-  if (await confirm('연령 확인', '만 19세 이상인가요? 답하지 않아도 게임을 계속할 수 있어요.', '만 19세 이상', '미만 또는 건너뛰기') && live()) {
-    consent = await confirm('광고 개인정보 선택', 'Unity가 기기 정보와 광고 식별자를 사용해 맞춤 광고를 표시하도록 동의하시나요? 거부해도 게임을 계속할 수 있고 설정에서 철회할 수 있어요.', '동의', '거부') && live();
+  if (live()) {
+    consent = !ask || (await confirm('광고 개인정보 선택', 'Unity가 비개인화 배너를 위해 기기 정보와 IP 주소를 처리하도록 허용할까요? 거부해도 계속 이용할 수 있고 설정에서 철회할 수 있어요.', '허용', '거부') && live());
   }
   if (!consent && mediation) {
     const { LevelPlayPrivacySettings } = mediation;
@@ -40,27 +40,23 @@ async function choose(live: () => boolean) {
 }
 
 export async function startAds(live: () => boolean, settings = false): Promise<boolean> {
-  const { appKey } = adConfig();
+  const { appKey, eea } = adConfig();
   if (!appKey || !live()) return false;
   if (settings || consent === undefined || asking) {
-    asking ??= choose(live).finally(() => { asking = undefined; });
+    asking ??= choose(live, settings || eea !== false).finally(() => { asking = undefined; });
     if (!await asking) return false;
   }
   if (!consent || !live()) return false;
   mediation ??= await import('unity-levelplay-mediation');
   if (!live() || !consent) return false;
-  const { LevelPlay, LevelPlayInitRequest, LevelPlayPrivacySettings, ATTrackingManager, ATTStatus } = mediation;
-  if (Platform.OS === 'ios') {
-    let status = await ATTrackingManager.getTrackingAuthorizationStatus();
-    if (status === ATTStatus.NotDetermined && live() && consent) status = await ATTrackingManager.requestTrackingAuthorization();
-    if (status !== ATTStatus.Authorized) return false;
+  const { LevelPlay, LevelPlayInitRequest, LevelPlayPrivacySettings } = mediation;
+  for (const key of ['is_deviceid_optout', 'is_child_directed', 'UnityAds_coppa']) {
+    await LevelPlay.setMetaData(key, ['true']);
   }
-  if (!live() || !consent) return false;
-  await LevelPlayPrivacySettings.setCOPPA(false);
-  if (!live() || !consent) return false;
-  await LevelPlayPrivacySettings.setGDPRConsent(true);
-  if (!live() || !consent) return false;
-  await LevelPlayPrivacySettings.setCCPA(false);
+  if (Platform.OS === 'android') await LevelPlay.setMetaData('Google_Family_Self_Certified_SDKS', ['true']);
+  await LevelPlayPrivacySettings.setCOPPA(true);
+  await LevelPlayPrivacySettings.setGDPRConsent(false);
+  await LevelPlayPrivacySettings.setCCPA(true);
   if (!live() || !consent) return false;
   initialized ??= new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), 30000);
@@ -148,14 +144,6 @@ export function BannerAd(props: BannerAdProps) {
             code: error?.errorCode ?? -1,
             message: error?.errorMessage ?? '',
           }),
-        onAdDisplayed: () => handlers.current.onAdImpression?.(),
-        onAdClicked: () => handlers.current.onAdClicked?.(),
-      }}
-      impressionDataListener={{
-        onImpressionSuccess: (data: any) => {
-          const paid = paidEvent(data);
-          if (paid) handlers.current.onPaid?.(paid);
-        },
       }}
     />
   );
